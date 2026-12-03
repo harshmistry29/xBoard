@@ -1,0 +1,16 @@
+{
+  "name": "xboard-root",
+  "version": "1.0.0",
+  "private": true,
+  "description": "xBoard - Collaborative Excalidraw-style whiteboard with live rooms and WebRTC voice",
+  "scripts": {
+    "install-all": "npm install && cd client && npm install && cd ../server && npm install",
+    "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,magenta\" \"npm run dev-server\" \"npm run dev-client\"",
+    "dev-server": "cd server && npm run dev",
+    "dev-client": "cd client && npm run dev",
+    "build": "cd server && npm run build && cd ../client && npm run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
