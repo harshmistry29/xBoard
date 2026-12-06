@@ -415,13 +415,17 @@ export function App() {
       if (idx >= 0) {
         const existing = laserTrailsRef.current[idx];
         const last = existing.points[existing.points.length - 1];
-        if (last && Math.hypot(last.x - x, last.y - y) < 2 && now - last.t < 24) {
-          return;
+        if (last && Math.hypot(last.x - x, last.y - y) < 2) {
+          if (now - last.t < 24) return;
+          const nextPts = [...existing.points];
+          nextPts[nextPts.length - 1] = { ...last, t: now };
+          laserTrailsRef.current[idx] = { ...existing, points: nextPts };
+        } else {
+          laserTrailsRef.current[idx] = {
+            ...existing,
+            points: [...existing.points.slice(-80), { x, y, t: now }],
+          };
         }
-        laserTrailsRef.current[idx] = {
-          ...existing,
-          points: [...existing.points.slice(-80), { x, y, t: now }],
-        };
       } else {
         laserTrailsRef.current.push({
           id: trailId,
@@ -2496,9 +2500,11 @@ export function App() {
         : 'grab'
       : activeTool === 'selection'
         ? hoverCursor
-        : activeTool === 'text'
-          ? 'text'
-          : 'crosshair';
+        : activeTool === 'laser'
+          ? `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='%23ef4444' fill-opacity='0.28'/%3E%3Ccircle cx='12' cy='12' r='4.5' fill='%23ef4444'/%3E%3Ccircle cx='12' cy='12' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E") 12 12, crosshair`
+          : activeTool === 'text'
+            ? 'text'
+            : 'crosshair';
 
   const followingName = followingSocketId
     ? collab.participants.find((p) => p.socketId === followingSocketId)?.name

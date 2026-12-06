@@ -847,7 +847,7 @@ const drawLaserTrails = (
   trails: LaserTrail[],
   zoom: number
 ) => {
-  const now = performance.now();
+  const now = Date.now();
   const maxAge = 950;
 
   for (const trail of trails) {
@@ -862,8 +862,8 @@ const drawLaserTrails = (
     for (let i = 1; i < fresh.length; i++) {
       const p0 = fresh[i - 1];
       const p1 = fresh[i];
-      const age = now - p1.t;
-      const life = Math.max(0, 1 - age / maxAge);
+      const age = Math.max(0, now - p1.t);
+      const life = Math.max(0, Math.min(1, 1 - age / maxAge));
       if (life <= 0.01) continue;
 
       ctx.globalAlpha = life * 0.85;
@@ -887,7 +887,8 @@ const drawLaserTrails = (
     }
 
     const tip = fresh[fresh.length - 1];
-    const tipLife = Math.max(0, 1 - (now - tip.t) / maxAge);
+    const tipAge = Math.max(0, now - tip.t);
+    const tipLife = Math.max(0, Math.min(1, 1 - tipAge / maxAge));
     if (tipLife > 0.05) {
       ctx.globalAlpha = tipLife;
       ctx.shadowColor = laserColor;
