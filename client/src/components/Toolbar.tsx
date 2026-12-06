@@ -87,7 +87,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-2xl max-w-full overflow-x-auto ${surface}`}
+      className={`pointer-events-auto fixed bottom-3 left-3 right-3 mx-auto w-fit max-w-[calc(100vw-24px)] z-30 lg:static lg:mx-0 lg:w-auto lg:max-w-full flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-2xl overflow-x-auto ${surface}`}
     >
       {!isViewer && (
         <>
@@ -118,7 +118,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           >
             {tool.icon}
             <span
-              className={`absolute bottom-0.5 right-1 text-[8px] font-bold leading-none ${
+              className={`hidden md:block absolute bottom-0.5 right-1 text-[8px] font-bold leading-none ${
                 active ? 'opacity-95' : 'opacity-45'
               }`}
             >

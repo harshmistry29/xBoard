@@ -32,7 +32,7 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
   const surface = getThemeSurfaceClass(theme);
 
   return (
-    <div className="fixed bottom-3 left-3 z-20 flex items-center gap-2">
+    <div className="fixed bottom-[70px] right-3 lg:bottom-3 lg:right-auto lg:left-3 z-20 flex items-center gap-1.5 sm:gap-2">
       <div className={`flex items-center gap-1 px-1.5 py-1 rounded-xl ${surface}`}>
         <button
           onClick={onZoomOut}
@@ -82,7 +82,7 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
       <button
         onClick={onToggleSnap}
         title={snapToGrid ? 'Snap to Grid: ON (20px)' : 'Snap to Grid: OFF'}
-        className={`p-2 rounded-xl cursor-pointer ${getDoodleButtonClass(theme, snapToGrid)}`}
+        className={`hidden sm:inline-flex p-2 rounded-xl cursor-pointer ${getDoodleButtonClass(theme, snapToGrid)}`}
       >
         <Magnet className="w-4 h-4" />
       </button>

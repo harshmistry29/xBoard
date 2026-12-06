@@ -69,7 +69,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
       <div
-        className={`w-full max-w-sm rounded-2xl p-6 ${getThemeSurfaceClass(theme)}`}
+        className={`w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-6 ${getThemeSurfaceClass(theme)}`}
       >
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2.5">

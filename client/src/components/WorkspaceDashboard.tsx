@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Link2,
   LogOut,
+  Menu,
   Moon,
   Plus,
   RotateCcw,
@@ -77,6 +78,7 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [creatingName, setCreatingName] = useState('');
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const isDark = isDarkTheme(theme);
   const isDoodle = isDoodleTheme(theme);
@@ -164,9 +166,18 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
             : 'bg-slate-50 text-slate-900'
       }`}
     >
-      {/* Left Workspace Sidebar Rail */}
+      {mobileSidebarOpen && (
+        <div
+          onClick={() => setMobileSidebarOpen(false)}
+          className="md:hidden fixed inset-0 z-40 bg-black/45 backdrop-blur-xs"
+        />
+      )}
+
+      {/* Left Workspace Sidebar Rail (Slide-over drawer on mobile) */}
       <aside
-        className={`w-64 shrink-0 flex flex-col justify-between p-4 ${
+        className={`${
+          mobileSidebarOpen ? 'fixed inset-y-0 left-0 z-50 flex shadow-2xl' : 'hidden md:flex'
+        } md:static w-64 shrink-0 flex-col justify-between p-4 ${
           isDoodle
             ? 'bg-white border-r-2 border-neutral-900'
             : isDark
@@ -194,6 +205,12 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
                 <div className="text-[11px] opacity-55">Workspace Studio</div>
               </div>
             </div>
+            <button
+              onClick={() => setMobileSidebarOpen(false)}
+              className="md:hidden p-1.5 rounded-lg hover:bg-black/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
           {/* Primary Create Button */}
@@ -218,7 +235,10 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => setFilter(item.id)}
+                  onClick={() => {
+                    setFilter(item.id);
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                     active
                       ? getDoodleButtonClass(theme, true)
@@ -298,7 +318,7 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
         <header
-          className={`px-7 py-4 flex items-center justify-between gap-4 border-b ${
+          className={`px-4 md:px-7 py-3.5 md:py-4 flex flex-wrap items-center justify-between gap-3 border-b ${
             isDoodle
               ? 'border-neutral-900/15 bg-white/60'
               : isDark
@@ -306,17 +326,26 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
                 : 'border-slate-200 bg-white/80'
           }`}
         >
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">{TAB_LABELS[filter]}</h1>
-            <p className="text-xs opacity-60">
-              {loading
-                ? 'Syncing canvases...'
-                : `${boards.length} ${boards.length === 1 ? 'canvas' : 'canvases'} stored on server`}
-            </p>
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setMobileSidebarOpen(true)}
+              className={`md:hidden p-2 rounded-xl cursor-pointer ${getDoodleButtonClass(theme, false)}`}
+              title="Open Workspace Menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div>
+              <h1 className="text-base md:text-lg font-bold tracking-tight">{TAB_LABELS[filter]}</h1>
+              <p className="text-[11px] md:text-xs opacity-60">
+                {loading
+                  ? 'Syncing canvases...'
+                  : `${boards.length} ${boards.length === 1 ? 'canvas' : 'canvases'} stored on server`}
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="relative w-72">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-64 md:w-72">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-45" />
               <input
                 type="text"
@@ -336,7 +365,7 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
             <button
               onClick={onToggleTheme}
               title="Cycle Theme (Light / Dark / Doodle)"
-              className={`p-2 rounded-xl cursor-pointer ${getDoodleButtonClass(theme, isDoodle)}`}
+              className={`p-2 rounded-xl cursor-pointer shrink-0 ${getDoodleButtonClass(theme, isDoodle)}`}
             >
               {theme === 'dark' ? (
                 <Moon className="w-4 h-4 text-sky-400" />
@@ -350,19 +379,19 @@ export const WorkspaceDashboard: React.FC<WorkspaceDashboardProps> = ({
             <button
               onClick={onClose}
               title="Back to Active Canvas"
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${getDoodleButtonClass(
+              className={`px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 ${getDoodleButtonClass(
                 theme,
                 false
               )}`}
             >
               <X className="w-4 h-4" />
-              <span>Close</span>
+              <span className="hidden sm:inline">Close</span>
             </button>
           </div>
         </header>
 
         {/* Canvas Grid */}
-        <main className="flex-1 overflow-y-auto p-7">
+        <main className="flex-1 overflow-y-auto p-4 md:p-7">
           {boards.length === 0 && !loading ? (
             <div
               className={`max-w-md mx-auto mt-14 p-8 rounded-3xl text-center space-y-3 ${getThemeSurfaceClass(

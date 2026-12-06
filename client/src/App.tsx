@@ -263,6 +263,8 @@ export function App() {
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const textCommittedRef = useRef<boolean>(false);
   const lastTextCommitAtRef = useRef<number>(0);
+  const touchPointsRef = useRef<Map<number, Point>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; midX: number; midY: number; viewport: Viewport } | null>(null);
 
   const openTextDraft = useCallback((draft: TextDraft) => {
     textCommittedRef.current = false;
@@ -1267,6 +1269,27 @@ export function App() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointsRef.current.size === 2) {
+        const pts = Array.from(touchPointsRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        // Cancel accidental single-finger stroke when second finger lands for pinch-zoom
+        if (interactionRef.current.type === 'drawing') {
+          const dropId = interactionRef.current.elementId;
+          setElements((prev) => prev.filter((el) => el.id !== dropId));
+        }
+        interactionRef.current = { type: 'idle' };
+        setPressedElementId(null);
+        setFollowingSocketId(null);
+        pinchStartRef.current = { dist, midX, midY, viewport: { ...viewportRef.current } };
+        return;
+      }
+      if (touchPointsRef.current.size > 2) return;
+    }
+
     const rawWorldCheck = getWorldCoords(e);
     if (textDraft) {
       const activeId = textDraft.id;
@@ -1533,6 +1556,29 @@ export function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointsRef.current.size >= 2 && pinchStartRef.current) {
+        const pts = Array.from(touchPointsRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const start = pinchStartRef.current;
+        const nextZoom = Math.min(4, Math.max(0.12, start.viewport.zoom * (dist / start.dist)));
+        const wx = (start.midX - start.viewport.x) / start.viewport.zoom;
+        const wy = (start.midY - start.viewport.y) / start.viewport.zoom;
+        const nextVp: Viewport = {
+          zoom: nextZoom,
+          x: midX - wx * nextZoom,
+          y: midY - wy * nextZoom,
+        };
+        viewportRef.current = nextVp;
+        targetViewportRef.current = nextVp;
+        setViewport(nextVp);
+        return;
+      }
+    }
+
     const rawWorldPt = getWorldCoords(e);
     collab.emitCursorMove(rawWorldPt.x, rawWorldPt.y);
 
@@ -1824,7 +1870,16 @@ export function App() {
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && e.pointerType === 'touch') {
+      touchPointsRef.current.delete(e.pointerId);
+      if (touchPointsRef.current.size < 2 && pinchStartRef.current) {
+        pinchStartRef.current = null;
+        interactionRef.current = { type: 'idle' };
+        return;
+      }
+    }
+
     const mode = interactionRef.current;
     interactionRef.current = { type: 'idle' };
     setPressedElementId(null);
@@ -2270,10 +2325,10 @@ export function App() {
         isDarkTheme(theme) ? 'text-slate-100' : 'text-slate-900'
       }`}
     >
-      {/* Non-Overlapping Top Header: Brand (Left) + Toolbar (Center) + Live/Theme/Export (Right) */}
-      <header className="fixed top-3 left-3 right-3 z-30 flex items-start justify-between gap-2 pointer-events-none">
+      {/* Non-Overlapping Top Header: Brand (Left) + Toolbar (Center on lg, Bottom on mobile) + Live/Theme/Export (Right) */}
+      <header className="fixed top-3 left-3 right-3 z-30 flex items-start justify-between gap-1.5 sm:gap-2 pointer-events-none">
         <div
-          className={`pointer-events-auto shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-2xl ${getThemeSurfaceClass(theme)}`}
+          className={`pointer-events-auto shrink-0 flex items-center gap-1.5 sm:gap-2 px-1.5 sm:px-2.5 py-1.5 rounded-2xl ${getThemeSurfaceClass(theme)}`}
         >
           <button
             onClick={() => {
@@ -2319,13 +2374,13 @@ export function App() {
                   (e.target as HTMLInputElement).blur();
                 }
               }}
-              className="w-28 text-xs font-semibold bg-transparent border-b border-indigo-500 outline-none"
+              className="w-20 sm:w-28 text-xs font-semibold bg-transparent border-b border-indigo-500 outline-none"
             />
           ) : (
             <button
               onClick={() => !isViewer && setEditingTitle(true)}
               title={isViewer ? boardName : 'Click to rename canvas'}
-              className="text-xs font-semibold tracking-tight max-w-[105px] truncate cursor-pointer hover:opacity-75 transition-opacity"
+              className="text-xs font-semibold tracking-tight max-w-[58px] sm:max-w-[105px] truncate cursor-pointer hover:opacity-75 transition-opacity"
             >
               {boardName}
             </button>
@@ -2334,7 +2389,7 @@ export function App() {
           {!collab.roomKey && (
             <span
               title="Saved locally in browser cache"
-              className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70"
+              className="hidden sm:inline text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70"
             >
               Local
             </span>
@@ -2342,7 +2397,7 @@ export function App() {
 
           {isViewer && (
             <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-500">
-              View Only
+              View
             </span>
           )}
 
@@ -2370,7 +2425,7 @@ export function App() {
           </button>
         </div>
 
-        <div className="min-w-0 flex-1 flex justify-center pointer-events-none">
+        <div className="lg:min-w-0 lg:flex-1 lg:flex lg:justify-center pointer-events-none">
           <Toolbar
             activeTool={activeTool}
             onSelectTool={setActiveTool}
@@ -2444,6 +2499,7 @@ export function App() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
         style={{ cursor: resolvedCanvasCursor }}
         className="block w-full h-full touch-none"
@@ -2453,7 +2509,7 @@ export function App() {
       {isContentOffscreen && (
         <button
           onClick={handleFitToContent}
-          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xl cursor-pointer transition-all"
+          className="fixed bottom-[122px] lg:bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xl cursor-pointer transition-all"
         >
           <Compass className="w-3.5 h-3.5" />
           Back to Content
@@ -2599,11 +2655,11 @@ export function App() {
         theme={theme}
       />
 
-      {/* Bottom-Right Help Button */}
+      {/* Bottom-Right Help Button (Desktop shortcuts) */}
       <button
         onClick={() => setHelpOpen((v) => !v)}
         title="Shortcuts & Tips"
-        className={`fixed bottom-3 right-3 z-20 p-2 rounded-xl cursor-pointer ${getThemeSurfaceClass(theme)}`}
+        className={`hidden lg:inline-flex fixed bottom-3 right-3 z-20 p-2 rounded-xl cursor-pointer ${getThemeSurfaceClass(theme)}`}
       >
         <HelpCircle className="w-4 h-4" />
       </button>
