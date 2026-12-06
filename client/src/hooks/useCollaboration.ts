@@ -79,6 +79,8 @@ export const useCollaboration = ({
   const remoteAudioRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const activeRoomRef = useRef<string | null>(null);
   const isMutedRef = useRef<boolean>(false);
+  const participantsRef = useRef<Participant[]>([]);
+  const sendOfferToPeerRef = useRef<(peerSocketId: string) => Promise<void>>(async () => {});
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const vadTimerRef = useRef<number | null>(null);
@@ -293,6 +295,35 @@ export const useCollaboration = ({
     [cleanupPeer]
   );
 
+  const sendOfferToPeer = useCallback(
+    async (peerSocketId: string) => {
+      if (!socketRef.current?.connected || !peerSocketId) return;
+      try {
+        const pc = createPeerConnection(peerSocketId);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socketRef.current.emit('webrtc-offer', { targetSocketId: peerSocketId, offer });
+      } catch (err) {
+        console.error('[xBoard WebRTC] Failed creating offer:', err);
+      }
+    },
+    [createPeerConnection]
+  );
+  sendOfferToPeerRef.current = sendOfferToPeer;
+
+  // Retry audio playback on user gesture in case browser blocked autoplay before interaction
+  useEffect(() => {
+    const unlockAudio = () => {
+      for (const audio of remoteAudioRef.current.values()) {
+        if (audio.paused && audio.srcObject) {
+          audio.play().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio);
+    return () => window.removeEventListener('pointerdown', unlockAudio);
+  }, []);
+
   const disconnectRoom = useCallback(() => {
     if (pendingElementTimerRef.current !== null) {
       window.clearTimeout(pendingElementTimerRef.current);
@@ -307,6 +338,7 @@ export const useCollaboration = ({
     }
     cleanupAllAudio();
     activeRoomRef.current = null;
+    participantsRef.current = [];
     setRoomKey(null);
     setConnected(false);
     setConnecting(false);
@@ -426,7 +458,9 @@ export const useCollaboration = ({
             const resolvedPerm = payload.defaultPermission === 'viewer' ? 'viewer' : 'editor';
             setMyRole(resolvedRole);
             setDefaultPermission(resolvedPerm);
-            setParticipants(payload.participants || []);
+            const nextList = payload.participants || [];
+            participantsRef.current = nextList;
+            setParticipants(nextList);
             setMessages(payload.messages || []);
             callbacksRef.current.onRemoteRoomState({
               elements: payload.elements || [],
@@ -444,24 +478,41 @@ export const useCollaboration = ({
           'room-permissions-updated',
           (payload: { defaultPermission: 'editor' | 'viewer'; participants: Participant[] }) => {
             setDefaultPermission(payload.defaultPermission);
-            setParticipants(payload.participants || []);
-            const me = (payload.participants || []).find((p) => p.socketId === socket.id);
+            const nextList = payload.participants || [];
+            participantsRef.current = nextList;
+            setParticipants(nextList);
+            const me = nextList.find((p) => p.socketId === socket.id);
             if (me) setMyRole(me.role);
           }
         );
 
-        socket.on('user-joined', (payload: { participants: Participant[] }) => {
-          setParticipants((prev) =>
-            (payload.participants || []).map((incoming) => {
-              const existing = prev.find((p) => p.socketId === incoming.socketId);
-              return existing?.cursor ? { ...incoming, cursor: existing.cursor } : incoming;
-            })
-          );
-        });
+        socket.on(
+          'user-joined',
+          (payload: { participant?: Participant; participants: Participant[] }) => {
+            const incomingList = payload.participants || [];
+            participantsRef.current = incomingList;
+            setParticipants((prev) =>
+              incomingList.map((incoming) => {
+                const existing = prev.find((p) => p.socketId === incoming.socketId);
+                return existing?.cursor ? { ...incoming, cursor: existing.cursor } : incoming;
+              })
+            );
+            // If we already have our mic active, immediately stream audio to the new room member
+            if (
+              localStreamRef.current &&
+              payload.participant?.socketId &&
+              payload.participant.socketId !== socket.id
+            ) {
+              sendOfferToPeerRef.current(payload.participant.socketId);
+            }
+          }
+        );
 
         socket.on('user-left', (payload: { socketId: string; participants: Participant[] }) => {
+          const incomingList = payload.participants || [];
+          participantsRef.current = incomingList;
           setParticipants((prev) =>
-            (payload.participants || []).map((incoming) => {
+            incomingList.map((incoming) => {
               const existing = prev.find((p) => p.socketId === incoming.socketId);
               return existing?.cursor ? { ...incoming, cursor: existing.cursor } : incoming;
             })
@@ -540,8 +591,10 @@ export const useCollaboration = ({
         });
 
         socket.on('call-state-updated', (payload: { participants: Participant[] }) => {
+          const incomingList = payload.participants || [];
+          participantsRef.current = incomingList;
           setParticipants((prev) =>
-            (payload.participants || []).map((incoming) => {
+            incomingList.map((incoming) => {
               const existing = prev.find((p) => p.socketId === incoming.socketId);
               return existing?.cursor ? { ...incoming, cursor: existing.cursor } : incoming;
             })
@@ -556,27 +609,27 @@ export const useCollaboration = ({
           );
         });
 
-        socket.on('call-user-joined', async (payload: { socketId: string }) => {
-          if (!localStreamRef.current) return;
-          try {
-            const pc = createPeerConnection(payload.socketId);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            socket.emit('webrtc-offer', { targetSocketId: payload.socketId, offer });
-          } catch (err) {
-            console.error('[xBoard WebRTC] Failed creating offer:', err);
-          }
+        socket.on('call-user-joined', () => {
+          // The user who just enabled mic initiates offers to all participants cleanly (prevents glare)
         });
 
         socket.on('call-user-left', (payload: { socketId: string }) => {
           cleanupPeer(payload.socketId);
+          // If we still have our mic on and that peer is still in the room, re-offer so they still hear us
+          if (
+            localStreamRef.current &&
+            payload.socketId !== socket.id &&
+            participantsRef.current.some((p) => p.socketId === payload.socketId)
+          ) {
+            sendOfferToPeerRef.current(payload.socketId);
+          }
         });
 
         socket.on(
           'webrtc-offer',
           async (payload: { fromSocketId: string; offer: RTCSessionDescriptionInit }) => {
-            if (!localStreamRef.current) return;
             try {
+              // Accept incoming voice even if this listener has NOT joined mic (receive-only mode)
               const pc = createPeerConnection(payload.fromSocketId);
               await pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
               await flushPendingIce(payload.fromSocketId, pc);
@@ -829,10 +882,18 @@ export const useCollaboration = ({
       setIsMuted(false);
       startVoiceActivityDetector(stream);
       socketRef.current.emit('call-join', { roomKey: activeRoomRef.current });
+
+      // Stream mic audio to ALL participants in the room (whether or not they joined mic)
+      const selfId = socketRef.current.id;
+      for (const p of participantsRef.current) {
+        if (p.socketId && p.socketId !== selfId) {
+          sendOfferToPeer(p.socketId);
+        }
+      }
     } catch {
       setErrorMessage('Microphone permission denied or no audio input device found.');
     }
-  }, [startVoiceActivityDetector]);
+  }, [sendOfferToPeer, startVoiceActivityDetector]);
 
   const leaveCall = useCallback(() => {
     if (socketRef.current?.connected && activeRoomRef.current) {

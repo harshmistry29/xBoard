@@ -44,7 +44,7 @@ import {
   updateBoundConnectors,
   worldToScreen,
 } from './utils/geometry';
-import { getFontFamilyCss, renderScene, wrapTextLines } from './utils/render';
+import { getFontFamilyCss, renderLaserOverlay, renderScene, wrapTextLines } from './utils/render';
 import {
   cycleTheme,
   getDoodleButtonClass,
@@ -247,10 +247,11 @@ export function App() {
   const [screenshotRegion, setScreenshotRegion] = useState<ScreenshotRegion | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const laserCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const interactionRef = useRef<InteractionMode>({ type: 'idle' });
   const laserTrailsRef = useRef<LaserTrail[]>([]);
+  const laserHoverPointRef = useRef<Point | null>(null);
   const laserRafRef = useRef<number | null>(null);
-  const drawFrameRef = useRef<() => void>(() => {});
   const remoteLaserTrailIdRef = useRef<Record<string, { id: string; lastT: number }>>({});
   const elementsRef = useRef<BoardElement[]>(elements);
   elementsRef.current = elements;
@@ -386,6 +387,17 @@ export function App() {
     }
   }, []);
 
+  const drawLaserOverlay = useCallback(() => {
+    const laserCanvas = laserCanvasRef.current;
+    if (!laserCanvas) return;
+    renderLaserOverlay(
+      laserCanvas,
+      viewportRef.current,
+      laserTrailsRef.current,
+      laserHoverPointRef.current
+    );
+  }, []);
+
   const scheduleLaserLoop = useCallback(() => {
     if (laserRafRef.current !== null) return;
     const tick = () => {
@@ -398,7 +410,7 @@ export function App() {
         }
       }
       laserTrailsRef.current = alive;
-      drawFrameRef.current();
+      drawLaserOverlay();
       if (alive.length > 0) {
         laserRafRef.current = requestAnimationFrame(tick);
       } else {
@@ -406,7 +418,7 @@ export function App() {
       }
     };
     laserRafRef.current = requestAnimationFrame(tick);
-  }, []);
+  }, [drawLaserOverlay]);
 
   const appendLaserPoint = useCallback(
     (trailId: string, x: number, y: number, color = '#ef4444') => {
@@ -433,10 +445,10 @@ export function App() {
           points: [{ x, y, t: now }],
         });
       }
-      drawFrameRef.current();
+      drawLaserOverlay();
       scheduleLaserLoop();
     },
-    [scheduleLaserLoop]
+    [drawLaserOverlay, scheduleLaserLoop]
   );
 
   const handleRemoteLaserPoint = useCallback(
@@ -486,9 +498,15 @@ export function App() {
   }, [activeCanvasId]);
 
   useEffect(() => {
+    if (activeTool !== 'laser') {
+      laserHoverPointRef.current = null;
+      drawLaserOverlay();
+    }
+  }, [activeTool, drawLaserOverlay]);
+
+  useEffect(() => {
     if (collab.roomKey) return;
     const timer = window.setTimeout(() => {
-      const thumb = generateThumbnailDataUrl(elements, theme) || undefined;
       setCanvases((prev) => {
         const next = prev.map((c) =>
           c.id === activeCanvasId
@@ -496,7 +514,6 @@ export function App() {
                 ...c,
                 name: boardName,
                 elements,
-                thumbnail: thumb ?? c.thumbnail,
                 updatedAt: Date.now(),
               }
             : c
@@ -504,20 +521,24 @@ export function App() {
         saveAllLocalCanvases(next);
         return next;
       });
-    }, 350);
+    }, 900);
     return () => window.clearTimeout(timer);
-  }, [activeCanvasId, boardName, elements, collab.roomKey, theme]);
+  }, [activeCanvasId, boardName, elements, collab.roomKey]);
 
   useEffect(() => {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
+  const sceneBounds = useMemo(
+    () => (elements.length > 0 ? getSceneBounds(elements) : null),
+    [elements]
+  );
+
   // Detect if user scrolled far off-screen with no elements in view
   const isContentOffscreen = useMemo(() => {
-    if (elements.length === 0) return false;
-    const b = getSceneBounds(elements);
-    const tl = worldToScreen(b.minX, b.minY, viewport);
-    const br = worldToScreen(b.maxX, b.maxY, viewport);
+    if (!sceneBounds) return false;
+    const tl = worldToScreen(sceneBounds.minX, sceneBounds.minY, viewport);
+    const br = worldToScreen(sceneBounds.maxX, sceneBounds.maxY, viewport);
     return (
       br.x < -80 ||
       tl.x > window.innerWidth + 80 ||
@@ -1300,15 +1321,16 @@ export function App() {
       collab.participants,
       collab.selfSocketId,
       () => requestAnimationFrame(drawFrame),
-      pressedElementId,
-      laserTrailsRef.current
+      pressedElementId
     );
+    drawLaserOverlay();
   }, [
     activeBadge,
     activeCommentId,
     collab.participants,
     collab.selfSocketId,
     comments,
+    drawLaserOverlay,
     elements,
     erasingIds,
     guides,
@@ -1321,8 +1343,6 @@ export function App() {
     theme,
     viewport,
   ]);
-
-  drawFrameRef.current = drawFrame;
 
   const snapshotCurrentCanvas = useCallback(
     (list: LocalCanvasRecord[]): LocalCanvasRecord[] => {
@@ -1386,6 +1406,13 @@ export function App() {
       canvas.height = Math.floor(window.innerHeight * dpr);
       canvas.style.width = `${window.innerWidth}px`;
       canvas.style.height = `${window.innerHeight}px`;
+      const laserCanvas = laserCanvasRef.current;
+      if (laserCanvas) {
+        laserCanvas.width = canvas.width;
+        laserCanvas.height = canvas.height;
+        laserCanvas.style.width = canvas.style.width;
+        laserCanvas.style.height = canvas.style.height;
+      }
       drawFrame();
     };
 
@@ -1493,6 +1520,7 @@ export function App() {
     if (activeTool === 'laser') {
       const trailId = `local-${Date.now()}`;
       interactionRef.current = { type: 'laser', trailId };
+      laserHoverPointRef.current = e.pointerType === 'touch' ? null : rawWorldPt;
       appendLaserPoint(trailId, rawWorldPt.x, rawWorldPt.y, '#ef4444');
       collab.emitLaserPoint(rawWorldPt.x, rawWorldPt.y, '#ef4444');
       return;
@@ -1739,6 +1767,13 @@ export function App() {
     const mode = interactionRef.current;
 
     if (mode.type === 'idle') {
+      if (activeTool === 'laser' && !spacePressed && e.pointerType !== 'touch') {
+        laserHoverPointRef.current = rawWorldPt;
+        drawLaserOverlay();
+      } else if (laserHoverPointRef.current) {
+        laserHoverPointRef.current = null;
+        drawLaserOverlay();
+      }
       if (activeTool === 'line' || activeTool === 'arrow') {
         const anchor = findShapeAnchorSnap(rawWorldPt, elementsRef.current, viewport.zoom);
         setSnapIndicator(anchor ? anchor.point : null);
@@ -1781,6 +1816,7 @@ export function App() {
     }
 
     if (mode.type === 'laser') {
+      laserHoverPointRef.current = e.pointerType === 'touch' ? null : rawWorldPt;
       appendLaserPoint(mode.trailId, rawWorldPt.x, rawWorldPt.y, '#ef4444');
       collab.emitLaserPoint(rawWorldPt.x, rawWorldPt.y, '#ef4444');
       return;
@@ -2060,6 +2096,10 @@ export function App() {
     setHoverCursor('default');
 
     if (mode.type === 'laser') {
+      if (e?.pointerType === 'touch') {
+        laserHoverPointRef.current = null;
+        drawLaserOverlay();
+      }
       return;
     }
 
@@ -2501,7 +2541,7 @@ export function App() {
       : activeTool === 'selection'
         ? hoverCursor
         : activeTool === 'laser'
-          ? `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='%23ef4444' fill-opacity='0.28'/%3E%3Ccircle cx='12' cy='12' r='4.5' fill='%23ef4444'/%3E%3Ccircle cx='12' cy='12' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E") 12 12, crosshair`
+          ? 'none'
           : activeTool === 'text'
             ? 'text'
             : 'crosshair';
@@ -2668,9 +2708,21 @@ export function App() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onPointerLeave={() => {
+          if (laserHoverPointRef.current) {
+            laserHoverPointRef.current = null;
+            drawLaserOverlay();
+          }
+        }}
         onDoubleClick={handleDoubleClick}
         style={{ cursor: resolvedCanvasCursor }}
         className="block w-full h-full touch-none"
+      />
+
+      {/* Lightweight Laser Pointer Overlay Canvas (60fps trails without main-canvas redraw) */}
+      <canvas
+        ref={laserCanvasRef}
+        className="pointer-events-none fixed inset-0 z-10 block w-full h-full"
       />
 
       {/* Back to Content Pill when scrolled far away */}

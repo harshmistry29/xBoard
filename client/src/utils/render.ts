@@ -705,14 +705,18 @@ export const renderScene = (
         }
         ctx.stroke();
       } else {
-        ctx.fillStyle = meta.gridColor;
-        for (let gx = offsetX; gx < cssWidth; gx += gridSpacing) {
-          for (let gy = offsetY; gy < cssHeight; gy += gridSpacing) {
-            ctx.beginPath();
-            ctx.arc(gx, gy, 1.05, 0, Math.PI * 2);
-            ctx.fill();
-          }
+        ctx.save();
+        ctx.strokeStyle = meta.gridColor;
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.setLineDash([0.5, Math.max(1, gridSpacing - 0.5)]);
+        ctx.beginPath();
+        for (let gy = offsetY; gy < cssHeight; gy += gridSpacing) {
+          ctx.moveTo(offsetX - 0.25, gy);
+          ctx.lineTo(cssWidth + gridSpacing, gy);
         }
+        ctx.stroke();
+        ctx.restore();
       }
     }
   }
@@ -721,8 +725,24 @@ export const renderScene = (
   ctx.scale(viewport.zoom, viewport.zoom);
 
   const rc = rough.canvas(canvas);
+  const cullPad = 140 / Math.max(0.1, viewport.zoom);
+  const viewMinX = -viewport.x / viewport.zoom - cullPad;
+  const viewMinY = -viewport.y / viewport.zoom - cullPad;
+  const viewMaxX = (cssWidth - viewport.x) / viewport.zoom + cullPad;
+  const viewMaxY = (cssHeight - viewport.y) / viewport.zoom + cullPad;
 
   for (const el of elements) {
+    if (el.id !== editingElementId) {
+      const b = getElementBounds(el);
+      if (
+        b.maxX < viewMinX ||
+        b.minX > viewMaxX ||
+        b.maxY < viewMinY ||
+        b.minY > viewMaxY
+      ) {
+        continue;
+      }
+    }
     drawElementOnCanvas(
       ctx,
       rc,
@@ -907,6 +927,59 @@ const drawLaserTrails = (
 
     ctx.restore();
   }
+};
+
+export const renderLaserOverlay = (
+  canvas: HTMLCanvasElement,
+  viewport: Viewport,
+  trails: LaserTrail[],
+  hoverPoint: Point | null
+) => {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (trails.length === 0 && !hoverPoint) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.translate(viewport.x, viewport.y);
+  ctx.scale(viewport.zoom, viewport.zoom);
+
+  if (trails.length > 0) {
+    drawLaserTrails(ctx, trails, viewport.zoom);
+  }
+
+  if (hoverPoint) {
+    const z = viewport.zoom;
+    ctx.save();
+    ctx.shadowColor = '#ef4444';
+    ctx.shadowBlur = 14 / z;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+    ctx.beginPath();
+    ctx.arc(hoverPoint.x, hoverPoint.y, 10 / z, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(hoverPoint.x, hoverPoint.y, 5.5 / z, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(hoverPoint.x, hoverPoint.y, 2 / z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
 };
 
 const drawCommentPin = (

@@ -1,5 +1,4 @@
 import rough from 'roughjs';
-import { jsPDF } from 'jspdf';
 import { getStroke } from 'perfect-freehand';
 import { BoardElement, ThemeMode } from '../types/board';
 import {
@@ -105,10 +104,15 @@ export const exportRegionToPNG = (
   return true;
 };
 
-export const exportToPDF = (elements: BoardElement[], theme: ThemeMode, filename = 'xboard-sketch.pdf') => {
+export const exportToPDF = async (
+  elements: BoardElement[],
+  theme: ThemeMode,
+  filename = 'xboard-sketch.pdf'
+) => {
   const canvas = renderElementsToOffscreenCanvas(elements, theme, 2);
   if (!canvas) return;
 
+  const { jsPDF } = await import('jspdf');
   const orientation = canvas.width >= canvas.height ? 'landscape' : 'portrait';
   const pdf = new jsPDF({
     orientation,
