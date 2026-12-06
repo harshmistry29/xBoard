@@ -13,6 +13,8 @@ import {
   Copy,
   Group,
   Lock,
+  Minus,
+  Plus,
   SlidersHorizontal,
   Trash2,
   Ungroup,
@@ -27,7 +29,16 @@ import {
   StyleOptions,
   ThemeMode,
 } from '../types/board';
-import { getDoodleButtonClass, getThemeSurfaceClass, isDarkTheme, isDoodleTheme } from '../utils/themes';
+import {
+  THEME_PALETTES,
+  adjustFillForTheme,
+  adjustStrokeForTheme,
+  getDoodleButtonClass,
+  getThemeSurfaceClass,
+  isDarkTheme,
+  isDoodleTheme,
+  shiftColorShade,
+} from '../utils/themes';
 
 interface PropertiesPanelProps {
   style: StyleOptions;
@@ -50,21 +61,6 @@ interface PropertiesPanelProps {
   onDeleteSelected: () => void;
   theme: ThemeMode;
 }
-
-const PALETTES: Record<ThemeMode, { strokes: string[]; fills: string[] }> = {
-  light: {
-    strokes: ['#1e1e1e', '#ef4444', '#16a34a', '#2563eb', '#d97706', '#9333ea'],
-    fills: ['transparent', '#fef08a', '#fecaca', '#bbf7d0', '#bfdbfe', '#e9d5ff'],
-  },
-  dark: {
-    strokes: ['#1e1e1e', '#f87171', '#34d399', '#38bdf8', '#fbbf24', '#c084fc'],
-    fills: ['transparent', '#1e293b', '#1e3a8a', '#065f46', '#78350f', '#581c87'],
-  },
-  doodle: {
-    strokes: ['#1e1e1e', '#b91c1c', '#1d4ed8', '#047857', '#b45309', '#6d28d9'],
-    fills: ['transparent', '#faf0ca', '#e2ece9', '#dfe7fd', '#fde2e4', '#eae4e9'],
-  },
-};
 
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   style,
@@ -92,7 +88,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   const isDark = isDarkTheme(theme);
   const isDoodle = isDoodleTheme(theme);
   const surface = getThemeSurfaceClass(theme);
-  const palette = PALETTES[theme] || PALETTES.light;
+  const palette = THEME_PALETTES[theme] || THEME_PALETTES.light;
+  const effectiveStroke = adjustStrokeForTheme(style.strokeColor, theme);
+  const effectiveFill = adjustFillForTheme(style.backgroundColor, theme);
+
+  const handleShiftFillShade = (deltaLightness: number) => {
+    const base =
+      effectiveFill && effectiveFill !== 'transparent'
+        ? effectiveFill
+        : palette.fills[1] || '#fde68a';
+    onChangeStyle({ backgroundColor: shiftColorShade(base, deltaLightness) });
+  };
 
   const chipIdle = getDoodleButtonClass(theme, false);
   const chipActive = getDoodleButtonClass(theme, true);
@@ -146,42 +152,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             Stroke
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            {palette.strokes.map((color) => {
-              const displayColor =
-                color === '#1e1e1e'
-                  ? isDark
-                    ? '#f1f5f9'
+            {palette.strokes.map((color) => (
+              <button
+                key={color}
+                onClick={() => onChangeStyle({ strokeColor: color })}
+                className={`w-6 h-6 rounded-md border transition-all cursor-pointer ${
+                  effectiveStroke.toLowerCase() === color.toLowerCase()
+                    ? isDoodle
+                      ? 'ring-2 ring-neutral-900 ring-offset-2 ring-offset-white scale-110 border-2 border-neutral-900'
+                      : isDark
+                        ? 'ring-2 ring-sky-400 scale-110 border-slate-900 shadow-sm'
+                        : 'ring-2 ring-indigo-500 scale-110 border-white shadow-sm'
                     : isDoodle
-                      ? '#111827'
-                      : '#1e1e1e'
-                  : color;
-              return (
-                <button
-                  key={color}
-                  onClick={() => onChangeStyle({ strokeColor: color })}
-                  className={`w-6 h-6 rounded-md border transition-all cursor-pointer ${
-                    style.strokeColor.toLowerCase() === color.toLowerCase()
-                      ? isDoodle
-                        ? 'ring-2 ring-neutral-900 ring-offset-2 ring-offset-white scale-110 border-2 border-neutral-900'
-                        : isDark
-                          ? 'ring-2 ring-sky-400 scale-110 border-slate-900 shadow-sm'
-                          : 'ring-2 ring-indigo-500 scale-110 border-white shadow-sm'
-                      : isDoodle
-                        ? 'border-2 border-neutral-900 hover:scale-105'
-                        : isDark
-                          ? 'border-slate-600 hover:scale-105'
-                          : 'border-slate-300/60 hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: displayColor }}
-                />
-              );
-            })}
+                      ? 'border-2 border-neutral-900 hover:scale-105'
+                      : isDark
+                        ? 'border-slate-600 hover:scale-105'
+                        : 'border-slate-300/60 hover:scale-105'
+                }`}
+                style={{ backgroundColor: color }}
+              />
+            ))}
             <input
               type="color"
-              value={style.strokeColor}
+              value={effectiveStroke}
               onChange={(e) => onChangeStyle({ strokeColor: e.target.value })}
               className="w-6 h-6 rounded-md cursor-pointer bg-transparent border-0 p-0"
-              title="Custom stroke color"
+              title="Custom RGB stroke color"
             />
           </div>
         </div>
@@ -189,8 +185,28 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
       {/* Background Fill */}
       <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider opacity-65 mb-1.5">
-          {isStickyActive ? 'Note Color' : 'Fill'}
+        <div className="flex items-center justify-between mb-1.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wider opacity-65">
+            {isStickyActive ? 'Note Color' : 'Fill'}
+          </div>
+          <div className="flex items-center gap-1" title="Adjust fill shade">
+            <button
+              type="button"
+              onClick={() => handleShiftFillShade(-8)}
+              title="Darker shade"
+              className={`p-1 rounded-md cursor-pointer ${chipIdle}`}
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShiftFillShade(8)}
+              title="Lighter shade"
+              className={`p-1 rounded-md cursor-pointer ${chipIdle}`}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {palette.fills.map((color) => {
@@ -200,7 +216,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 key={color}
                 onClick={() => onChangeStyle({ backgroundColor: color })}
                 className={`w-6 h-6 rounded-md border transition-all cursor-pointer relative overflow-hidden ${
-                  style.backgroundColor.toLowerCase() === color.toLowerCase()
+                  effectiveFill.toLowerCase() === color.toLowerCase()
                     ? isDoodle
                       ? 'ring-2 ring-neutral-900 ring-offset-2 ring-offset-white scale-110 border-2 border-neutral-900'
                       : isDark
@@ -224,6 +240,19 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </button>
             );
           })}
+          <input
+            type="color"
+            value={
+              effectiveFill === 'transparent'
+                ? isDark
+                  ? '#1e293b'
+                  : '#ffffff'
+                : effectiveFill
+            }
+            onChange={(e) => onChangeStyle({ backgroundColor: e.target.value })}
+            className="w-6 h-6 rounded-md cursor-pointer bg-transparent border-0 p-0"
+            title="Custom RGB fill color"
+          />
         </div>
       </div>
 

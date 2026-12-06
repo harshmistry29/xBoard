@@ -9,7 +9,7 @@ import {
   getSceneBounds,
 } from './geometry';
 import { adjustColorForTheme, drawElementOnCanvas, getFontFamilyCss, getStrokeDash, wrapTextLines } from './render';
-import { THEMES } from './themes';
+import { adjustFillForTheme, isColorDark, THEMES } from './themes';
 
 const renderElementsToOffscreenCanvas = (
   elements: BoardElement[],
@@ -142,7 +142,8 @@ export const exportToSVG = (elements: BoardElement[], theme: ThemeMode, filename
 
   for (const el of visible) {
     const strokeColor = adjustColorForTheme(el.strokeColor, theme);
-    const hasFill = el.backgroundColor && el.backgroundColor !== 'transparent';
+    const fillColor = adjustFillForTheme(el.backgroundColor, theme);
+    const hasFill = Boolean(fillColor && fillColor !== 'transparent');
     const opts = {
       seed: el.seed,
       stroke: strokeColor,
@@ -153,7 +154,7 @@ export const exportToSVG = (elements: BoardElement[], theme: ThemeMode, filename
       curveFitting: 0.94,
       hachureAngle: -41,
       disableMultiStroke: el.roughness <= 1.15,
-      fill: hasFill ? el.backgroundColor : undefined,
+      fill: hasFill ? fillColor : undefined,
       fillStyle: el.fillStyle,
       strokeLineDash: getStrokeDash(el.strokeStyle, el.strokeWidth),
     };
@@ -323,7 +324,20 @@ export const exportToSVG = (elements: BoardElement[], theme: ThemeMode, filename
         textEl.setAttribute('x', String(b.minX + b.width / 2));
         textEl.setAttribute('y', String(startY + idx * lineHeight));
         textEl.setAttribute('text-anchor', 'middle');
-        textEl.setAttribute('fill', el.type === 'sticky' ? '#1e293b' : strokeColor);
+        textEl.setAttribute(
+          'fill',
+          el.type === 'sticky'
+            ? isColorDark(fillColor)
+              ? '#fef9c3'
+              : '#1e293b'
+            : hasFill && el.fillStyle === 'solid'
+              ? isColorDark(fillColor) && isColorDark(strokeColor)
+                ? '#f8fafc'
+                : !isColorDark(fillColor) && !isColorDark(strokeColor)
+                  ? '#111827'
+                  : strokeColor
+              : strokeColor
+        );
         textEl.setAttribute('font-size', String(fontSize));
         textEl.setAttribute('font-family', getFontFamilyCss(el.fontFamily));
         textEl.textContent = line;

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { FontFamily, ResizeHandle, ThemeMode } from '../types/board';
 import { getFontFamilyCss } from '../utils/render';
-import { isDoodleTheme, THEMES } from '../utils/themes';
+import { adjustStrokeForTheme, isDoodleTheme } from '../utils/themes';
 
 export interface ActiveTextDraft {
   id: string;
@@ -59,10 +59,7 @@ export const UnifiedTextBoxEditor: React.FC<UnifiedTextBoxEditorProps> = ({
 }) => {
   const [liveBadge, setLiveBadge] = useState<string | null>(null);
 
-  const inkColor =
-    draft.strokeColor.toLowerCase() === '#1e1e1e'
-      ? (THEMES[theme] || THEMES.light).defaultInk
-      : draft.strokeColor;
+  const inkColor = adjustStrokeForTheme(draft.strokeColor, theme);
 
   if (draft.mode === 'shape') {
     return (

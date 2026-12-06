@@ -19,7 +19,14 @@ import {
   getElementBounds,
   getSceneBounds,
 } from './geometry';
-import { isDarkTheme, isDoodleTheme, THEMES } from './themes';
+import {
+  adjustFillForTheme,
+  adjustStrokeForTheme,
+  isColorDark,
+  isDarkTheme,
+  isDoodleTheme,
+  THEMES,
+} from './themes';
 
 const generator = rough.generator();
 const drawableCache = new Map<string, { sig: string; drawables: Drawable[] }>();
@@ -61,12 +68,7 @@ const getSvgPathFromStroke = (stroke: number[][]): string => {
 };
 
 export const adjustColorForTheme = (color: string, theme: ThemeMode): string => {
-  const meta = THEMES[theme] || THEMES.light;
-  const lower = color.toLowerCase();
-  if (lower === '#1e1e1e' || lower === '#000000') {
-    return meta.defaultInk;
-  }
-  return color;
+  return adjustStrokeForTheme(color, theme);
 };
 
 const buildRoundedRectPath = (x: number, y: number, w: number, h: number, r: number): string => {
@@ -125,20 +127,21 @@ const buildArrowHead = (
 };
 
 const getDrawablesForElement = (el: BoardElement, theme: ThemeMode): Drawable[] => {
-  const strokeColor = adjustColorForTheme(el.strokeColor, theme);
+  const strokeColor = adjustStrokeForTheme(el.strokeColor, theme);
+  const fillColor = adjustFillForTheme(el.backgroundColor, theme);
   const ptsSig =
     el.points && el.points.length >= 2
       ? `${el.points[0].x},${el.points[0].y}:${el.points[el.points.length - 1].x},${el.points[el.points.length - 1].y}`
       : '';
   const curveSig = el.curveOffset ? `${el.curveOffset.x},${el.curveOffset.y}` : '';
-  const sig = `${el.type}|${el.x}|${el.y}|${el.width}|${el.height}|${el.roundness || 0}|${el.connectorType || 'straight'}|${curveSig}|${strokeColor}|${el.backgroundColor}|${el.fillStyle}|${el.strokeWidth}|${el.strokeStyle}|${el.roughness}|${el.seed}|${ptsSig}`;
+  const sig = `${el.type}|${el.x}|${el.y}|${el.width}|${el.height}|${el.roundness || 0}|${el.connectorType || 'straight'}|${curveSig}|${strokeColor}|${fillColor}|${el.fillStyle}|${el.strokeWidth}|${el.strokeStyle}|${el.roughness}|${el.seed}|${ptsSig}`;
 
   const cached = drawableCache.get(el.id);
   if (cached && cached.sig === sig) {
     return cached.drawables;
   }
 
-  const hasFill = el.backgroundColor && el.backgroundColor !== 'transparent';
+  const hasFill = fillColor && fillColor !== 'transparent';
   const strokeLineDash = getStrokeDash(el.strokeStyle, el.strokeWidth);
 
   const roughOpts = {
@@ -151,7 +154,7 @@ const getDrawablesForElement = (el: BoardElement, theme: ThemeMode): Drawable[] 
     curveFitting: 1,
     hachureAngle: -41,
     disableMultiStroke: true,
-    fill: hasFill ? el.backgroundColor : undefined,
+    fill: hasFill ? fillColor : undefined,
     fillStyle: el.fillStyle,
     fillWeight: Math.max(1, el.strokeWidth * 0.6),
     hachureGap: Math.max(5, el.strokeWidth * 2.2),
@@ -318,16 +321,6 @@ export const wrapTextLines = (
   return wrapped;
 };
 
-const isHexDark = (hex: string): boolean => {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return false;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.48;
-};
-
 const traceCrispShapePath = (ctx: CanvasRenderingContext2D, el: BoardElement) => {
   const b = getElementBounds(el);
   const w = Math.max(2, b.width);
@@ -369,18 +362,27 @@ export const drawShapeLabel = (
   const fontSize = el.fontSize || 20;
   const fontCss = getFontFamilyCss(el.fontFamily);
 
-  const hasSolidFill =
-    el.backgroundColor &&
-    el.backgroundColor !== 'transparent' &&
-    (el.fillStyle === 'solid' || el.type === 'sticky');
-  const color =
+  const renderedFill =
     el.type === 'sticky'
-      ? '#1e293b'
-      : hasSolidFill && el.strokeColor.toLowerCase() === '#1e1e1e'
-        ? isHexDark(el.backgroundColor)
-          ? '#f8fafc'
-          : '#111827'
-        : adjustColorForTheme(el.strokeColor, theme);
+      ? adjustFillForTheme(
+          el.backgroundColor && el.backgroundColor !== 'transparent' ? el.backgroundColor : '#fef08a',
+          theme
+        )
+      : adjustFillForTheme(el.backgroundColor, theme);
+
+  const hasSolidFill =
+    renderedFill &&
+    renderedFill !== 'transparent' &&
+    (el.fillStyle === 'solid' || el.type === 'sticky');
+  const baseInk = adjustStrokeForTheme(el.strokeColor, theme);
+  let color = baseInk;
+  if (el.type === 'sticky') {
+    color = isColorDark(renderedFill) ? '#fef9c3' : '#1e293b';
+  } else if (hasSolidFill) {
+    const fillDark = isColorDark(renderedFill);
+    if (fillDark && isColorDark(baseInk)) color = '#f8fafc';
+    else if (!fillDark && !isColorDark(baseInk)) color = '#111827';
+  }
 
   ctx.save();
   ctx.font = `500 ${fontSize}px ${fontCss}`;
@@ -453,8 +455,9 @@ const drawStickyNote = (
   isPressed = false
 ) => {
   const b = getElementBounds(el);
-  const fill =
+  const rawFill =
     el.backgroundColor && el.backgroundColor !== 'transparent' ? el.backgroundColor : '#fef08a';
+  const fill = adjustFillForTheme(rawFill, theme);
   const fold = Math.min(20, b.width * 0.18, b.height * 0.18);
 
   const isDoodleUi = isDoodleTheme(theme);
@@ -598,7 +601,8 @@ export const drawElementOnCanvas = (
       el.type === 'ellipse' ||
       el.type === 'triangle';
     if (isShape) {
-      const hasFill = Boolean(el.backgroundColor && el.backgroundColor !== 'transparent');
+      const fillColor = adjustFillForTheme(el.backgroundColor, theme);
+      const hasFill = Boolean(fillColor && fillColor !== 'transparent');
       if (el.fillStyle === 'solid' || !hasFill) {
         ctx.save();
         traceCrispShapePath(ctx, el);
@@ -610,7 +614,7 @@ export const drawElementOnCanvas = (
             ctx.shadowOffsetX = off;
             ctx.shadowOffsetY = off;
           }
-          ctx.fillStyle = el.backgroundColor;
+          ctx.fillStyle = fillColor;
           ctx.fill();
           ctx.shadowColor = 'transparent';
           ctx.shadowOffsetX = 0;
