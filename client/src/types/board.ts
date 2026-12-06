@@ -11,7 +11,8 @@ export type ToolType =
   | 'text'
   | 'sticky'
   | 'comment'
-  | 'eraser';
+  | 'eraser'
+  | 'screenshot';
 
 export type ElementType =
   | 'rectangle'

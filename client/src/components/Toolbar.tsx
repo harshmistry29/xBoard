@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import {
   ArrowRight,
+  Camera,
   Circle,
   Diamond,
   Eraser,
@@ -58,6 +59,7 @@ const TOOLS: {
   { id: 'sticky', label: 'Sticky Note', shortcut: 'S', icon: <StickyNote className="w-4 h-4" />, editorOnly: true },
   { id: 'comment', label: 'Add Comment', shortcut: 'C', icon: <MessageSquarePlus className="w-4 h-4" /> },
   { id: 'eraser', label: 'Eraser', shortcut: '0', icon: <Eraser className="w-4 h-4" />, editorOnly: true },
+  { id: 'screenshot', label: 'Capture Area', shortcut: 'X', icon: <Camera className="w-4 h-4" /> },
 ];
 
 export const Toolbar: React.FC<ToolbarProps> = ({

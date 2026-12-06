@@ -14,25 +14,41 @@ import { adjustFillForTheme, isColorDark, THEMES } from './themes';
 const renderElementsToOffscreenCanvas = (
   elements: BoardElement[],
   theme: ThemeMode,
-  scale = 2
+  scale = 2,
+  region?: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement | null => {
   const visible = elements.filter((el) => !el.hidden);
-  if (visible.length === 0) return null;
+  if (visible.length === 0 && !region) return null;
 
-  const pad = 40;
-  const bounds = getSceneBounds(visible);
+  const target = region
+    ? {
+        minX: region.x,
+        minY: region.y,
+        width: Math.max(10, region.width),
+        height: Math.max(10, region.height),
+      }
+    : (() => {
+        const pad = 40;
+        const b = getSceneBounds(visible);
+        return {
+          minX: b.minX - pad,
+          minY: b.minY - pad,
+          width: b.width + pad * 2,
+          height: b.height + pad * 2,
+        };
+      })();
 
   const canvas = document.createElement('canvas');
-  canvas.width = (bounds.width + pad * 2) * scale;
-  canvas.height = (bounds.height + pad * 2) * scale;
+  canvas.width = Math.max(2, Math.round(target.width * scale));
+  canvas.height = Math.max(2, Math.round(target.height * scale));
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
   ctx.scale(scale, scale);
   ctx.fillStyle = (THEMES[theme] || THEMES.light).canvasBg;
-  ctx.fillRect(0, 0, bounds.width + pad * 2, bounds.height + pad * 2);
-  ctx.translate(-bounds.minX + pad, -bounds.minY + pad);
+  ctx.fillRect(0, 0, target.width, target.height);
+  ctx.translate(-target.minX, -target.minY);
 
   const rc = rough.canvas(canvas);
   for (const el of visible) {
@@ -72,6 +88,21 @@ export const exportToPNG = (elements: BoardElement[], theme: ThemeMode, filename
   link.download = filename;
   link.href = canvas.toDataURL('image/png');
   link.click();
+};
+
+export const exportRegionToPNG = (
+  elements: BoardElement[],
+  region: { x: number; y: number; width: number; height: number },
+  theme: ThemeMode,
+  filename = `xboard-capture-${Date.now()}.png`
+): boolean => {
+  const canvas = renderElementsToOffscreenCanvas(elements, theme, 2, region);
+  if (!canvas) return false;
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+  return true;
 };
 
 export const exportToPDF = (elements: BoardElement[], theme: ThemeMode, filename = 'xboard-sketch.pdf') => {

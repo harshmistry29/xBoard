@@ -56,6 +56,7 @@ import {
 } from './utils/themes';
 import {
   copyPNGToClipboard,
+  exportRegionToPNG,
   exportToJSON,
   exportToPDF,
   exportToPNG,
@@ -73,6 +74,7 @@ import { RoomPanel } from './components/RoomPanel';
 import { LiveRoomModal } from './components/LiveRoomModal';
 import { ZoomControls } from './components/ZoomControls';
 import { ActiveTextDraft, UnifiedTextBoxEditor } from './components/UnifiedTextBoxEditor';
+import { ScreenshotOverlay, ScreenshotRegion } from './components/ScreenshotOverlay';
 
 const SERVER_URL = (import.meta.env.VITE_SERVER_URL || '').replace(/\/$/, '');
 const OFFLINE_STORAGE_KEY = 'xboard_offline_elements_v1';
@@ -124,6 +126,7 @@ type InteractionMode =
     }
   | { type: 'marquee'; startPoint: Point; currentPoint: Point }
   | { type: 'drawing-textbox'; startPoint: Point; currentPoint: Point }
+  | { type: 'drawing-screenshot'; startPoint: Point; currentPoint: Point }
   | { type: 'erasing'; pendingIds: Set<string> };
 
 type TextDraft = ActiveTextDraft;
@@ -254,6 +257,7 @@ export function App() {
   );
   const [userColor, setUserColor] = useState(() => authUser?.avatarColor || '#6366f1');
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
+  const [screenshotRegion, setScreenshotRegion] = useState<ScreenshotRegion | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const interactionRef = useRef<InteractionMode>({ type: 'idle' });
@@ -995,6 +999,23 @@ export function App() {
         return;
       }
 
+      if (screenshotRegion) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setScreenshotRegion(null);
+          setActiveTool('selection');
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const ok = exportRegionToPNG(elementsRef.current, screenshotRegion, theme);
+          setScreenshotRegion(null);
+          setActiveTool('selection');
+          showToast(ok ? 'Screenshot downloaded!' : 'Could not capture area');
+          return;
+        }
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
         e.preventDefault();
         setFollowingSocketId(null);
@@ -1124,13 +1145,21 @@ export function App() {
         t: 'text',
         s: 'sticky',
         c: 'comment',
+        x: 'screenshot',
         '0': 'eraser',
         e: 'eraser',
       };
 
       const tool = keyMap[e.key.toLowerCase()];
       if (tool && !e.ctrlKey && !e.metaKey) {
-        if (isViewer && tool !== 'selection' && tool !== 'hand' && tool !== 'comment') return;
+        if (
+          isViewer &&
+          tool !== 'selection' &&
+          tool !== 'hand' &&
+          tool !== 'comment' &&
+          tool !== 'screenshot'
+        )
+          return;
         setActiveTool(tool);
       }
     };
@@ -1162,14 +1191,27 @@ export function App() {
     handleUndo,
     handleUngroup,
     isViewer,
+    screenshotRegion,
     selectedIds,
+    showToast,
+    theme,
   ]);
+
+  const handleConfirmScreenshot = useCallback(() => {
+    if (!screenshotRegion) return;
+    const ok = exportRegionToPNG(elementsRef.current, screenshotRegion, theme);
+    setScreenshotRegion(null);
+    setActiveTool('selection');
+    showToast(ok ? 'Screenshot downloaded!' : 'Could not capture area');
+  }, [screenshotRegion, showToast, theme]);
 
   const drawFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const marquee =
-      interactionRef.current.type === 'marquee' || interactionRef.current.type === 'drawing-textbox'
+      interactionRef.current.type === 'marquee' ||
+      interactionRef.current.type === 'drawing-textbox' ||
+      interactionRef.current.type === 'drawing-screenshot'
         ? {
             x: Math.min(interactionRef.current.startPoint.x, interactionRef.current.currentPoint.x),
             y: Math.min(interactionRef.current.startPoint.y, interactionRef.current.currentPoint.y),
@@ -1341,6 +1383,16 @@ export function App() {
         elementId: hitEl?.id,
       });
       setActiveCommentId(null);
+      return;
+    }
+
+    if (activeTool === 'screenshot') {
+      setScreenshotRegion(null);
+      interactionRef.current = {
+        type: 'drawing-screenshot',
+        startPoint: rawWorldPt,
+        currentPoint: rawWorldPt,
+      };
       return;
     }
 
@@ -1656,6 +1708,17 @@ export function App() {
       return;
     }
 
+    if (mode.type === 'drawing-screenshot') {
+      mode.currentPoint = rawWorldPt;
+      const w = Math.abs(mode.currentPoint.x - mode.startPoint.x);
+      const h = Math.abs(mode.currentPoint.y - mode.startPoint.y);
+      const minX = Math.min(mode.startPoint.x, mode.currentPoint.x);
+      const maxY = Math.max(mode.startPoint.y, mode.currentPoint.y);
+      setActiveBadge({ x: minX + w / 2, y: maxY, text: `${Math.round(w)} × ${Math.round(h)}` });
+      drawFrame();
+      return;
+    }
+
     if (mode.type === 'rotating') {
       const currAngle = Math.atan2(rawWorldPt.y - mode.cy, rawWorldPt.x - mode.cx);
       let nextAngle = mode.origAngle + (currAngle - mode.startAngle);
@@ -1938,6 +2001,33 @@ export function App() {
         value: '',
         isNew: true,
       });
+      drawFrame();
+      return;
+    }
+
+    if (mode.type === 'drawing-screenshot') {
+      const minX = Math.min(mode.startPoint.x, mode.currentPoint.x);
+      const minY = Math.min(mode.startPoint.y, mode.currentPoint.y);
+      const w = Math.abs(mode.currentPoint.x - mode.startPoint.x);
+      const h = Math.abs(mode.currentPoint.y - mode.startPoint.y);
+      if (w < 14 && h < 14) {
+        const defW = 300 / Math.max(0.35, viewport.zoom);
+        const defH = 200 / Math.max(0.35, viewport.zoom);
+        setScreenshotRegion({
+          x: mode.startPoint.x - defW / 2,
+          y: mode.startPoint.y - defH / 2,
+          width: defW,
+          height: defH,
+        });
+      } else {
+        setScreenshotRegion({
+          x: minX,
+          y: minY,
+          width: Math.max(24, w),
+          height: Math.max(24, h),
+        });
+      }
+      if (!lockTool) setActiveTool('selection');
       drawFrame();
       return;
     }
@@ -2253,12 +2343,14 @@ export function App() {
 
   const showPropertiesPanel =
     !isViewer &&
+    !screenshotRegion &&
     (Boolean(textDraft) ||
       selectedIds.size > 0 ||
       (activeTool !== 'selection' &&
         activeTool !== 'hand' &&
         activeTool !== 'eraser' &&
-        activeTool !== 'comment'));
+        activeTool !== 'comment' &&
+        activeTool !== 'screenshot'));
 
   const activeStylePanelValues: StyleOptions = useMemo(() => {
     if (textDraft) {
@@ -2526,6 +2618,21 @@ export function App() {
           textAreaRef={textAreaRef}
           onChangeDraft={(updater) => setTextDraft((prev) => (prev ? updater(prev) : null))}
           onCommit={commitTextDraft}
+        />
+      )}
+
+      {/* Customizable 8-Pointer Rectangular Screenshot Capture */}
+      {screenshotRegion && (
+        <ScreenshotOverlay
+          region={screenshotRegion}
+          viewport={viewport}
+          theme={theme}
+          onChangeRegion={setScreenshotRegion}
+          onConfirm={handleConfirmScreenshot}
+          onCancel={() => {
+            setScreenshotRegion(null);
+            setActiveTool('selection');
+          }}
         />
       )}
 
