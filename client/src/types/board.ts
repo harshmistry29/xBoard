@@ -12,7 +12,8 @@ export type ToolType =
   | 'sticky'
   | 'comment'
   | 'eraser'
-  | 'screenshot';
+  | 'screenshot'
+  | 'laser';
 
 export type ElementType =
   | 'rectangle'
@@ -50,6 +51,18 @@ export type ResizeHandle =
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface LaserPoint {
+  x: number;
+  y: number;
+  t: number;
+}
+
+export interface LaserTrail {
+  id: string;
+  color: string;
+  points: LaserPoint[];
 }
 
 export interface ElementBinding {

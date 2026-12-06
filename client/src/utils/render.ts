@@ -6,6 +6,7 @@ import {
   CommentThread,
   FontFamily,
   GuideLine,
+  LaserTrail,
   Participant,
   Point,
   ResizeHandle,
@@ -668,7 +669,8 @@ export const renderScene = (
   participants: Participant[],
   selfSocketId: string | null,
   onImageLoad?: () => void,
-  pressedElementId: string | null = null
+  pressedElementId: string | null = null,
+  laserTrails: LaserTrail[] = []
 ) => {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -826,6 +828,11 @@ export const renderScene = (
     drawCommentPin(ctx, c, c.id === activeCommentId, viewport.zoom);
   }
 
+  // Ephemeral Laser Pointer Trails
+  if (laserTrails.length > 0) {
+    drawLaserTrails(ctx, laserTrails, viewport.zoom);
+  }
+
   // Remote collaborator cursors
   for (const p of participants) {
     if (p.socketId === selfSocketId || !p.cursor) continue;
@@ -833,6 +840,72 @@ export const renderScene = (
   }
 
   ctx.restore();
+};
+
+const drawLaserTrails = (
+  ctx: CanvasRenderingContext2D,
+  trails: LaserTrail[],
+  zoom: number
+) => {
+  const now = performance.now();
+  const maxAge = 950;
+
+  for (const trail of trails) {
+    const fresh = trail.points.filter((pt) => now - pt.t < maxAge);
+    if (fresh.length === 0) continue;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const laserColor = trail.color || '#ef4444';
+
+    for (let i = 1; i < fresh.length; i++) {
+      const p0 = fresh[i - 1];
+      const p1 = fresh[i];
+      const age = now - p1.t;
+      const life = Math.max(0, 1 - age / maxAge);
+      if (life <= 0.01) continue;
+
+      ctx.globalAlpha = life * 0.85;
+      ctx.shadowColor = laserColor;
+      ctx.shadowBlur = 12 / zoom;
+      ctx.strokeStyle = laserColor;
+      ctx.lineWidth = (5.5 * life + 1.5) / zoom;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = life * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = (2 * life) / zoom;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+
+    const tip = fresh[fresh.length - 1];
+    const tipLife = Math.max(0, 1 - (now - tip.t) / maxAge);
+    if (tipLife > 0.05) {
+      ctx.globalAlpha = tipLife;
+      ctx.shadowColor = laserColor;
+      ctx.shadowBlur = 14 / zoom;
+      ctx.fillStyle = laserColor;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, (5.5 * tipLife + 2) / zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, (2.2 * tipLife + 1) / zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
 };
 
 const drawCommentPin = (

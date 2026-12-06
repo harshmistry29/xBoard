@@ -7,16 +7,15 @@ import {
   Eye,
   HelpCircle,
   LayoutGrid,
-  User,
   X,
 } from 'lucide-react';
 import {
-  AuthUser,
   BoardElement,
   CommentThread,
   ElementBinding,
   FontFamily,
   GuideLine,
+  LaserTrail,
   Point,
   ResizeHandle,
   StyleOptions,
@@ -68,21 +67,23 @@ import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { CommentsPanel } from './components/CommentsPanel';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
-import { AuthModal } from './components/AuthModal';
 import { RoomBar } from './components/RoomBar';
 import { RoomPanel } from './components/RoomPanel';
 import { LiveRoomModal } from './components/LiveRoomModal';
 import { ZoomControls } from './components/ZoomControls';
 import { ActiveTextDraft, UnifiedTextBoxEditor } from './components/UnifiedTextBoxEditor';
 import { ScreenshotOverlay, ScreenshotRegion } from './components/ScreenshotOverlay';
+import {
+  buildLocalCanvasRecord,
+  getStoredActiveCanvasId,
+  loadAllLocalCanvases,
+  LocalCanvasRecord,
+  saveAllLocalCanvases,
+  setStoredActiveCanvasId,
+} from './utils/localBoards';
 
-const SERVER_URL = (import.meta.env.VITE_SERVER_URL || '').replace(/\/$/, '');
-const OFFLINE_STORAGE_KEY = 'xboard_offline_elements_v1';
-const OFFLINE_NAME_KEY = 'xboard_offline_name_v1';
 const THEME_STORAGE_KEY = 'xboard_theme_v1';
 const USER_NAME_KEY = 'xboard_username_v1';
-const AUTH_TOKEN_KEY = 'xboard_auth_token_v1';
-const AUTH_USER_KEY = 'xboard_auth_user_v1';
 
 const DEFAULT_STYLE: StyleOptions = {
   strokeColor: '#1e1e1e',
@@ -127,6 +128,7 @@ type InteractionMode =
   | { type: 'marquee'; startPoint: Point; currentPoint: Point }
   | { type: 'drawing-textbox'; startPoint: Point; currentPoint: Point }
   | { type: 'drawing-screenshot'; startPoint: Point; currentPoint: Point }
+  | { type: 'laser'; trailId: string }
   | { type: 'erasing'; pendingIds: Set<string> };
 
 type TextDraft = ActiveTextDraft;
@@ -135,26 +137,6 @@ interface HistoryState {
   stack: BoardElement[][];
   index: number;
 }
-
-const loadOfflineElements = (): BoardElement[] => {
-  try {
-    const raw = localStorage.getItem(OFFLINE_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-};
-
-const loadStoredUser = (): AuthUser | null => {
-  try {
-    const raw = localStorage.getItem(AUTH_USER_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
-  } catch {
-    return null;
-  }
-};
 
 const getHandleCursor = (handle: ResizeHandle | null): string => {
   switch (handle) {
@@ -191,7 +173,19 @@ export function App() {
     return params.get('mode') === 'view' ? 'viewer' : undefined;
   }, []);
 
-  const initialElements = useMemo(() => loadOfflineElements(), []);
+  const initialCanvases = useMemo(() => loadAllLocalCanvases(), []);
+  const initialActiveId = useMemo(
+    () => getStoredActiveCanvasId(initialCanvases),
+    [initialCanvases]
+  );
+  const [canvases, setCanvases] = useState<LocalCanvasRecord[]>(initialCanvases);
+  const [activeCanvasId, setActiveCanvasId] = useState<string>(initialActiveId);
+  const activeCanvas = useMemo(
+    () => canvases.find((c) => c.id === activeCanvasId) || canvases[0],
+    [canvases, activeCanvasId]
+  );
+
+  const initialElements = useMemo(() => activeCanvas?.elements || [], []);
   const [elements, setElements] = useState<BoardElement[]>(initialElements);
   const [historyState, setHistoryState] = useState<HistoryState>({
     stack: [initialElements],
@@ -199,16 +193,10 @@ export function App() {
   });
 
   const [boardName, setBoardName] = useState(
-    () => localStorage.getItem(OFFLINE_NAME_KEY) || 'Untitled Canvas'
+    () => activeCanvas?.name || 'Untitled Canvas'
   );
   const [editingTitle, setEditingTitle] = useState(false);
 
-  const [authToken, setAuthToken] = useState<string | null>(
-    () => localStorage.getItem(AUTH_TOKEN_KEY)
-  );
-  const [authUser, setAuthUser] = useState<AuthUser | null>(loadStoredUser);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [pendingAuthAction, setPendingAuthAction] = useState<'dashboard' | 'live' | null>(null);
   const [dashboardOpen, setDashboardOpen] = useState(false);
 
   const [activeTool, setActiveTool] = useState<ToolType>('selection');
@@ -251,16 +239,19 @@ export function App() {
 
   const [userName, setUserName] = useState(
     () =>
-      authUser?.name ||
       localStorage.getItem(USER_NAME_KEY) ||
       `User-${Math.floor(100 + Math.random() * 900)}`
   );
-  const [userColor, setUserColor] = useState(() => authUser?.avatarColor || '#6366f1');
+  const [userColor, setUserColor] = useState('#6366f1');
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [screenshotRegion, setScreenshotRegion] = useState<ScreenshotRegion | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const interactionRef = useRef<InteractionMode>({ type: 'idle' });
+  const laserTrailsRef = useRef<LaserTrail[]>([]);
+  const laserRafRef = useRef<number | null>(null);
+  const drawFrameRef = useRef<() => void>(() => {});
+  const remoteLaserTrailIdRef = useRef<Record<string, { id: string; lastT: number }>>({});
   const elementsRef = useRef<BoardElement[]>(elements);
   elementsRef.current = elements;
   const clipboardRef = useRef<BoardElement[]>([]);
@@ -316,6 +307,7 @@ export function App() {
   useEffect(() => {
     return () => {
       if (zoomRafRef.current !== null) cancelAnimationFrame(zoomRafRef.current);
+      if (laserRafRef.current !== null) cancelAnimationFrame(laserRafRef.current);
     };
   }, []);
 
@@ -394,6 +386,66 @@ export function App() {
     }
   }, []);
 
+  const scheduleLaserLoop = useCallback(() => {
+    if (laserRafRef.current !== null) return;
+    const tick = () => {
+      const cutoff = Date.now() - 950;
+      const alive: LaserTrail[] = [];
+      for (const trail of laserTrailsRef.current) {
+        const pts = trail.points.filter((p) => p.t >= cutoff);
+        if (pts.length > 0) {
+          alive.push({ ...trail, points: pts });
+        }
+      }
+      laserTrailsRef.current = alive;
+      drawFrameRef.current();
+      if (alive.length > 0) {
+        laserRafRef.current = requestAnimationFrame(tick);
+      } else {
+        laserRafRef.current = null;
+      }
+    };
+    laserRafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  const appendLaserPoint = useCallback(
+    (trailId: string, x: number, y: number, color = '#ef4444') => {
+      const now = Date.now();
+      const idx = laserTrailsRef.current.findIndex((t) => t.id === trailId);
+      if (idx >= 0) {
+        const existing = laserTrailsRef.current[idx];
+        const last = existing.points[existing.points.length - 1];
+        if (last && Math.hypot(last.x - x, last.y - y) < 2 && now - last.t < 24) {
+          return;
+        }
+        laserTrailsRef.current[idx] = {
+          ...existing,
+          points: [...existing.points.slice(-80), { x, y, t: now }],
+        };
+      } else {
+        laserTrailsRef.current.push({
+          id: trailId,
+          color,
+          points: [{ x, y, t: now }],
+        });
+      }
+      drawFrameRef.current();
+      scheduleLaserLoop();
+    },
+    [scheduleLaserLoop]
+  );
+
+  const handleRemoteLaserPoint = useCallback(
+    (socketId: string, x: number, y: number, color: string) => {
+      const now = Date.now();
+      const prev = remoteLaserTrailIdRef.current[socketId];
+      const trailId = prev && now - prev.lastT < 160 ? prev.id : `remote-${socketId}-${now}`;
+      remoteLaserTrailIdRef.current[socketId] = { id: trailId, lastT: now };
+      appendLaserPoint(trailId, x, y, color || '#ef4444');
+    },
+    [appendLaserPoint]
+  );
+
   const collab = useCollaboration({
     onRemoteRoomState: handleRemoteRoomState,
     onRemoteElementUpdate: handleRemoteElementUpdate,
@@ -404,6 +456,7 @@ export function App() {
     onRemoteCommentsUpdate: setComments,
     onRemoteVersionsUpdate: () => {},
     onRemoteViewportSync: handleRemoteViewportSync,
+    onRemoteLaserPoint: handleRemoteLaserPoint,
   });
 
   const isViewer = Boolean(collab.roomKey && collab.myRole === 'viewer');
@@ -413,24 +466,6 @@ export function App() {
       collab.emitViewportSync(viewport);
     }
   }, [collab, followingSocketId, viewport]);
-
-  useEffect(() => {
-    if (!collab.roomKey || isViewer) return;
-    const timer = window.setTimeout(() => {
-      const thumb = generateThumbnailDataUrl(elementsRef.current, theme);
-      if (thumb) {
-        fetch(`${SERVER_URL}/api/boards/${collab.roomKey}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-          },
-          body: JSON.stringify({ thumbnail: thumb }),
-        }).catch(() => {});
-      }
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [authToken, collab.roomKey, elements, isViewer, theme]);
 
   useEffect(() => {
     if (roomPanelOpen) {
@@ -443,15 +478,31 @@ export function App() {
     : Math.max(0, collab.messages.length - lastReadMessageCount);
 
   useEffect(() => {
-    if (!collab.roomKey) {
-      try {
-        localStorage.setItem(OFFLINE_STORAGE_KEY, JSON.stringify(elements));
-        localStorage.setItem(OFFLINE_NAME_KEY, boardName);
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-  }, [boardName, elements, collab.roomKey]);
+    setStoredActiveCanvasId(activeCanvasId);
+  }, [activeCanvasId]);
+
+  useEffect(() => {
+    if (collab.roomKey) return;
+    const timer = window.setTimeout(() => {
+      const thumb = generateThumbnailDataUrl(elements, theme) || undefined;
+      setCanvases((prev) => {
+        const next = prev.map((c) =>
+          c.id === activeCanvasId
+            ? {
+                ...c,
+                name: boardName,
+                elements,
+                thumbnail: thumb ?? c.thumbnail,
+                updatedAt: Date.now(),
+              }
+            : c
+        );
+        saveAllLocalCanvases(next);
+        return next;
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeCanvasId, boardName, elements, collab.roomKey, theme]);
 
   useEffect(() => {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -1146,6 +1197,7 @@ export function App() {
         s: 'sticky',
         c: 'comment',
         x: 'screenshot',
+        k: 'laser',
         '0': 'eraser',
         e: 'eraser',
       };
@@ -1157,7 +1209,8 @@ export function App() {
           tool !== 'selection' &&
           tool !== 'hand' &&
           tool !== 'comment' &&
-          tool !== 'screenshot'
+          tool !== 'screenshot' &&
+          tool !== 'laser'
         )
           return;
         setActiveTool(tool);
@@ -1243,7 +1296,8 @@ export function App() {
       collab.participants,
       collab.selfSocketId,
       () => requestAnimationFrame(drawFrame),
-      pressedElementId
+      pressedElementId,
+      laserTrailsRef.current
     );
   }, [
     activeBadge,
@@ -1264,23 +1318,59 @@ export function App() {
     viewport,
   ]);
 
-  const returnToOfflineCanvas = useCallback(() => {
-    const cached = loadOfflineElements();
-    const cachedName = localStorage.getItem(OFFLINE_NAME_KEY) || 'Offline Canvas';
-    collab.disconnectRoom();
-    setElements(cached);
-    setBoardName(cachedName);
-    setHistoryState({ stack: [cached], index: 0 });
-    setSelectedIds(new Set());
-    setRoomPanelOpen(false);
-    setFollowingSocketId(null);
-    window.history.replaceState(null, '', window.location.pathname);
-  }, [collab]);
+  drawFrameRef.current = drawFrame;
+
+  const snapshotCurrentCanvas = useCallback(
+    (list: LocalCanvasRecord[]): LocalCanvasRecord[] => {
+      if (collab.roomKey) return list;
+      const thumb = generateThumbnailDataUrl(elementsRef.current, theme) || undefined;
+      return list.map((c) =>
+        c.id === activeCanvasId
+          ? {
+              ...c,
+              name: boardName,
+              elements: elementsRef.current,
+              thumbnail: thumb ?? c.thumbnail,
+              updatedAt: Date.now(),
+            }
+          : c
+      );
+    },
+    [activeCanvasId, boardName, collab.roomKey, theme]
+  );
+
+  const switchToCanvasRecord = useCallback(
+    (target: LocalCanvasRecord) => {
+      if (collab.roomKey) {
+        collab.disconnectRoom();
+      }
+      setActiveCanvasId(target.id);
+      setStoredActiveCanvasId(target.id);
+      setElements(target.elements);
+      setBoardName(target.name);
+      setHistoryState({ stack: [target.elements], index: 0 });
+      setSelectedIds(new Set());
+      setRoomPanelOpen(false);
+      setFollowingSocketId(null);
+      window.history.replaceState(null, '', window.location.pathname);
+    },
+    [collab]
+  );
+
+  const returnToLocalCanvas = useCallback(() => {
+    const target =
+      canvases.find((c) => c.id === activeCanvasId && !c.isTrashed) ||
+      canvases.find((c) => !c.isTrashed) ||
+      canvases[0];
+    if (target) {
+      switchToCanvasRecord(target);
+    }
+  }, [activeCanvasId, canvases, switchToCanvasRecord]);
 
   const handleLeaveRoom = useCallback(() => {
-    returnToOfflineCanvas();
-    showToast('Returned to Local Offline Canvas');
-  }, [returnToOfflineCanvas, showToast]);
+    returnToLocalCanvas();
+    showToast('Left live room');
+  }, [returnToLocalCanvas, showToast]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1393,6 +1483,14 @@ export function App() {
         startPoint: rawWorldPt,
         currentPoint: rawWorldPt,
       };
+      return;
+    }
+
+    if (activeTool === 'laser') {
+      const trailId = `local-${Date.now()}`;
+      interactionRef.current = { type: 'laser', trailId };
+      appendLaserPoint(trailId, rawWorldPt.x, rawWorldPt.y, '#ef4444');
+      collab.emitLaserPoint(rawWorldPt.x, rawWorldPt.y, '#ef4444');
       return;
     }
 
@@ -1678,6 +1776,12 @@ export function App() {
       return;
     }
 
+    if (mode.type === 'laser') {
+      appendLaserPoint(mode.trailId, rawWorldPt.x, rawWorldPt.y, '#ef4444');
+      collab.emitLaserPoint(rawWorldPt.x, rawWorldPt.y, '#ef4444');
+      return;
+    }
+
     if (mode.type === 'erasing') {
       const hit = [...elementsRef.current]
         .reverse()
@@ -1950,6 +2054,10 @@ export function App() {
     setGuides([]);
     setActiveBadge(null);
     setHoverCursor('default');
+
+    if (mode.type === 'laser') {
+      return;
+    }
 
     if (mode.type === 'erasing') {
       if (mode.pendingIds.size > 0) {
@@ -2350,7 +2458,8 @@ export function App() {
         activeTool !== 'hand' &&
         activeTool !== 'eraser' &&
         activeTool !== 'comment' &&
-        activeTool !== 'screenshot'));
+        activeTool !== 'screenshot' &&
+        activeTool !== 'laser'));
 
   const activeStylePanelValues: StyleOptions = useMemo(() => {
     if (textDraft) {
@@ -2424,14 +2533,14 @@ export function App() {
         >
           <button
             onClick={() => {
-              if (!authUser) {
-                setPendingAuthAction('dashboard');
-                setAuthModalOpen(true);
-                return;
-              }
+              setCanvases((prev) => {
+                const updated = snapshotCurrentCanvas(prev);
+                saveAllLocalCanvases(updated);
+                return updated;
+              });
               setDashboardOpen(true);
             }}
-            title={authUser ? 'Open Workspace Dashboard' : 'Sign in to open Workspace Dashboard'}
+            title="Open Canvases"
             className={`p-1.5 rounded-xl cursor-pointer ${getDoodleButtonClass(theme, false)}`}
           >
             <LayoutGrid className="w-4 h-4" />
@@ -2478,43 +2587,11 @@ export function App() {
             </button>
           )}
 
-          {!collab.roomKey && (
-            <span
-              title="Saved locally in browser cache"
-              className="hidden sm:inline text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70"
-            >
-              Local
-            </span>
-          )}
-
           {isViewer && (
             <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-500">
               View
             </span>
           )}
-
-          <button
-            onClick={() => {
-              setPendingAuthAction(null);
-              setAuthModalOpen(true);
-            }}
-            title={authUser ? `Signed in as ${authUser.name}` : 'Sign In / Create Account'}
-            className={`p-1.5 rounded-xl cursor-pointer flex items-center gap-1 text-[11px] font-semibold ${getDoodleButtonClass(
-              theme,
-              false
-            )}`}
-          >
-            {authUser ? (
-              <span
-                className="w-4 h-4 rounded-full text-[9px] text-white font-bold flex items-center justify-center"
-                style={{ backgroundColor: authUser.avatarColor }}
-              >
-                {authUser.name.slice(0, 1).toUpperCase()}
-              </span>
-            ) : (
-              <User className="w-3.5 h-3.5" />
-            )}
-          </button>
         </div>
 
         <div className="lg:min-w-0 lg:flex-1 lg:flex lg:justify-center pointer-events-none">
@@ -2545,14 +2622,7 @@ export function App() {
           unreadChatCount={unreadChatCount}
           roomPanelOpen={roomPanelOpen}
           theme={theme}
-          onOpenRoomModal={() => {
-            if (!authUser && !collab.roomKey) {
-              setPendingAuthAction('live');
-              setAuthModalOpen(true);
-              return;
-            }
-            setRoomModalOpen(true);
-          }}
+          onOpenRoomModal={() => setRoomModalOpen(true)}
           onToggleRoomPanel={() => setRoomPanelOpen((v) => !v)}
           onJoinCall={collab.joinCall}
           onLeaveCall={collab.leaveCall}
@@ -2803,110 +2873,91 @@ export function App() {
         </div>
       )}
 
-      {authUser && (
-        <WorkspaceDashboard
-          isOpen={dashboardOpen}
-          onClose={() => setDashboardOpen(false)}
-          user={authUser}
-          authToken={authToken}
-          offlineElementCount={collab.roomKey ? loadOfflineElements().length : elements.length}
-          offlineBoardName={
-            collab.roomKey ? localStorage.getItem(OFFLINE_NAME_KEY) || 'Offline Canvas' : boardName
-          }
-          onLogout={() => {
-            setAuthToken(null);
-            setAuthUser(null);
-            localStorage.removeItem(AUTH_TOKEN_KEY);
-            localStorage.removeItem(AUTH_USER_KEY);
-            setDashboardOpen(false);
-            if (collab.roomKey) returnToOfflineCanvas();
-            showToast('Signed out');
-          }}
-          onOpenBoard={async (rk) => {
-            const ok = await collab.joinRoom(rk, userName, userColor, { userId: authUser.id });
-            if (ok) {
-              window.history.replaceState({}, '', `?room=${rk}`);
-              setDashboardOpen(false);
-              showToast(`Opened cloud canvas ${rk}`);
-            } else {
-              showToast('Start xBoard server to open cloud boards');
-            }
-          }}
-          onCreateBoard={async (name) => {
-            try {
-              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-              if (authToken) headers.Authorization = `Bearer ${authToken}`;
-              const res = await fetch(`${SERVER_URL}/api/boards`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ name, elements: [] }),
-              });
-              if (res.ok) {
-                const data = await res.json();
-                const ok = await collab.joinRoom(data.roomKey, userName, userColor, {
-                  userId: authUser.id,
-                  boardName: name,
-                });
-                if (ok) {
-                  window.history.replaceState({}, '', `?room=${data.roomKey}`);
-                  setDashboardOpen(false);
-                  showToast(`Created cloud canvas ${data.roomKey}`);
-                  return;
-                }
-              }
-            } catch {
-              // Server unreachable
-            }
-            showToast('Start xBoard backend server to create cloud canvases');
-          }}
-          onUseOfflineCanvas={() => {
-            returnToOfflineCanvas();
-            setDashboardOpen(false);
-          }}
-          theme={theme}
-          onToggleTheme={() => setTheme((t) => cycleTheme(t))}
-        />
-      )}
-
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => {
-          setAuthModalOpen(false);
-          setPendingAuthAction(null);
-        }}
-        user={authUser}
-        subtitle={
-          pendingAuthAction === 'dashboard'
-            ? 'Sign in to access your cloud canvases dashboard'
-            : pendingAuthAction === 'live'
-              ? 'Sign in to host a live room & share collaborate links'
-              : null
-        }
-        onAuthSuccess={(token, user) => {
-          setAuthToken(token);
-          setAuthUser(user);
-          setUserName(user.name);
-          setUserColor(user.avatarColor);
-          localStorage.setItem(AUTH_TOKEN_KEY, token);
-          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-          localStorage.setItem(USER_NAME_KEY, user.name);
-          showToast(`Signed in as ${user.name}`);
-          if (pendingAuthAction === 'dashboard') {
-            setDashboardOpen(true);
-          } else if (pendingAuthAction === 'live') {
-            setRoomModalOpen(true);
-          }
-          setPendingAuthAction(null);
-        }}
-        onLogout={() => {
-          setAuthToken(null);
-          setAuthUser(null);
-          localStorage.removeItem(AUTH_TOKEN_KEY);
-          localStorage.removeItem(AUTH_USER_KEY);
+      <WorkspaceDashboard
+        isOpen={dashboardOpen}
+        onClose={() => setDashboardOpen(false)}
+        canvases={canvases}
+        activeCanvasId={activeCanvasId}
+        onOpenCanvas={(id) => {
+          const updated = snapshotCurrentCanvas(canvases);
+          const target = updated.find((c) => c.id === id);
+          if (!target) return;
+          saveAllLocalCanvases(updated);
+          setCanvases(updated);
+          switchToCanvasRecord(target);
           setDashboardOpen(false);
-          showToast('Signed out');
+        }}
+        onCreateCanvas={(name) => {
+          const updated = snapshotCurrentCanvas(canvases);
+          const created = buildLocalCanvasRecord(name, []);
+          const next = [created, ...updated];
+          saveAllLocalCanvases(next);
+          setCanvases(next);
+          switchToCanvasRecord(created);
+          setDashboardOpen(false);
+          showToast(`Created "${created.name}"`);
+        }}
+        onRenameCanvas={(id, name) => {
+          const cleaned = name.trim() || 'Untitled Canvas';
+          setCanvases((prev) => {
+            const next = prev.map((c) =>
+              c.id === id ? { ...c, name: cleaned, updatedAt: Date.now() } : c
+            );
+            saveAllLocalCanvases(next);
+            return next;
+          });
+          if (id === activeCanvasId && !collab.roomKey) {
+            setBoardName(cleaned);
+          }
+        }}
+        onToggleFavorite={(id) => {
+          setCanvases((prev) => {
+            const next = prev.map((c) =>
+              c.id === id ? { ...c, isFavorite: !c.isFavorite } : c
+            );
+            saveAllLocalCanvases(next);
+            return next;
+          });
+        }}
+        onDuplicateCanvas={(id) => {
+          const base = snapshotCurrentCanvas(canvases);
+          const src = base.find((c) => c.id === id);
+          if (!src) return;
+          const copy = buildLocalCanvasRecord(`${src.name} (Copy)`, src.elements);
+          copy.thumbnail = src.thumbnail;
+          const next = [copy, ...base];
+          saveAllLocalCanvases(next);
+          setCanvases(next);
+          showToast(`Duplicated "${src.name}"`);
+        }}
+        onTrashCanvas={(id, permanent) => {
+          const base = snapshotCurrentCanvas(canvases);
+          let next = permanent
+            ? base.filter((c) => c.id !== id)
+            : base.map((c) => (c.id === id ? { ...c, isTrashed: true } : c));
+          const activeExists = next.some((c) => c.id === activeCanvasId && !c.isTrashed);
+          if (!activeExists) {
+            const fallback = next.find((c) => !c.isTrashed);
+            if (fallback) {
+              switchToCanvasRecord(fallback);
+            } else {
+              const fresh = buildLocalCanvasRecord('Untitled Canvas', []);
+              next = [fresh, ...next];
+              switchToCanvasRecord(fresh);
+            }
+          }
+          saveAllLocalCanvases(next);
+          setCanvases(next);
+        }}
+        onRestoreCanvas={(id) => {
+          setCanvases((prev) => {
+            const next = prev.map((c) => (c.id === id ? { ...c, isTrashed: false } : c));
+            saveAllLocalCanvases(next);
+            return next;
+          });
         }}
         theme={theme}
+        onToggleTheme={() => setTheme((t) => cycleTheme(t))}
       />
 
       {clearConfirmOpen && (
@@ -2964,7 +3015,7 @@ export function App() {
                 ['Scroll / Space+Drag', 'Pan smoothly anywhere on canvas'],
                 ['Ctrl+Scroll / Pinch', 'Zoom smoothly at cursor'],
                 ['Shift + 1', 'Fit all shapes in view'],
-                ['1–0, Y, S, C', 'Tools (Triangle=Y, Sticky=S, Comment=C)'],
+                ['1–0, Y, S, C, K', 'Tools (Sticky=S, Comment=C, Laser=K)'],
                 ['Shift + Draw / Resize', 'Square, circle, aspect lock, or 15° snap'],
                 ['Double-click Shape / Canvas', 'Label shape or add/edit text'],
                 ['Ctrl + G / Ctrl + Shift + G', 'Group / Ungroup selection'],
@@ -2992,12 +3043,6 @@ export function App() {
         connecting={collab.connecting}
         serverStatus={collab.serverStatus}
         errorMessage={collab.errorMessage}
-        isAuthenticated={Boolean(authUser)}
-        onRequireSignIn={() => {
-          setPendingAuthAction('live');
-          setRoomModalOpen(false);
-          setAuthModalOpen(true);
-        }}
         onRetryServerCheck={collab.checkServerStatus}
         theme={theme}
         onCreateRoom={async (name, color) => {
@@ -3008,9 +3053,7 @@ export function App() {
             name,
             color,
             elements,
-            boardName,
-            authToken,
-            authUser?.id
+            boardName
           );
           if (createdKey) {
             window.history.replaceState({}, '', `?room=${createdKey}`);
@@ -3023,7 +3066,6 @@ export function App() {
           setUserColor(color);
           localStorage.setItem(USER_NAME_KEY, name);
           const ok = await collab.joinRoom(key, name, color, {
-            userId: authUser?.id,
             requestedRole: initialModeParam,
           });
           if (ok) {
@@ -3033,9 +3075,9 @@ export function App() {
           }
         }}
         onGoOffline={() => {
-          returnToOfflineCanvas();
+          returnToLocalCanvas();
           setRoomModalOpen(false);
-          showToast('Returned to Local Offline Canvas');
+          showToast('Left live room');
         }}
       />
     </div>

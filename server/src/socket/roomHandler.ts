@@ -544,6 +544,20 @@ export const registerRoomHandlers = (io: Server) => {
       }
     );
 
+    socket.on(
+      'laser-point',
+      (payload: { roomKey: string; x: number; y: number; color?: string }) => {
+        const roomKey = String(payload?.roomKey || activeRoomKey || '').toUpperCase();
+        if (!roomKey) return;
+        socket.to(roomKey).emit('laser-point', {
+          socketId: socket.id,
+          x: payload.x,
+          y: payload.y,
+          color: payload.color || '#ef4444',
+        });
+      }
+    );
+
     socket.on('disconnect', () => {
       if (activeRoomKey) {
         leaveCurrentRoom(socket, io, activeRoomKey);

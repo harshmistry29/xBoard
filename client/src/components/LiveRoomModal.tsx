@@ -25,8 +25,6 @@ interface LiveRoomModalProps {
   connecting: boolean;
   serverStatus: ServerStatus;
   errorMessage: string | null;
-  isAuthenticated: boolean;
-  onRequireSignIn: () => void;
   onRetryServerCheck: () => void;
   onCreateRoom: (name: string, color: string) => void;
   onJoinRoom: (roomKey: string, name: string, color: string) => void;
@@ -46,8 +44,6 @@ export const LiveRoomModal: React.FC<LiveRoomModalProps> = ({
   connecting,
   serverStatus,
   errorMessage,
-  isAuthenticated,
-  onRequireSignIn,
   onRetryServerCheck,
   onCreateRoom,
   onJoinRoom,
@@ -212,25 +208,14 @@ export const LiveRoomModal: React.FC<LiveRoomModalProps> = ({
         </div>
 
         {/* Create New Live Room */}
-        {isAuthenticated ? (
-          <button
-            disabled={connecting || !name.trim() || serverStatus === 'offline'}
-            onClick={() => onCreateRoom(name.trim() || 'Guest', color)}
-            className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors mb-4"
-          >
-            <Sparkles className="w-4 h-4" />
-            {connecting ? 'Connecting to Room...' : 'Start New Live Room (Carry Over Canvas)'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onRequireSignIn}
-            className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors mb-4"
-          >
-            <Sparkles className="w-4 h-4" />
-            Sign In to Create &amp; Host a Live Room
-          </button>
-        )}
+        <button
+          disabled={connecting || !name.trim() || serverStatus === 'offline'}
+          onClick={() => onCreateRoom(name.trim() || 'Guest', color)}
+          className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors mb-4"
+        >
+          <Sparkles className="w-4 h-4" />
+          {connecting ? 'Connecting to Room...' : 'Start New Live Room (Carry Over Canvas)'}
+        </button>
 
         <div className="relative flex items-center justify-center my-3">
           <div className={`w-full border-t ${isDark ? 'border-slate-700' : 'border-slate-200'}`} />

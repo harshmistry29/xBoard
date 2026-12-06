@@ -20,6 +20,7 @@ import {
   Type,
   Undo2,
   Unlock,
+  Wand2,
 } from 'lucide-react';
 import { ThemeMode, ToolType } from '../types/board';
 import { getDoodleButtonClass, getThemeSurfaceClass, isDarkTheme, isDoodleTheme } from '../utils/themes';
@@ -59,6 +60,7 @@ const TOOLS: {
   { id: 'sticky', label: 'Sticky Note', shortcut: 'S', icon: <StickyNote className="w-4 h-4" />, editorOnly: true },
   { id: 'comment', label: 'Add Comment', shortcut: 'C', icon: <MessageSquarePlus className="w-4 h-4" /> },
   { id: 'eraser', label: 'Eraser', shortcut: '0', icon: <Eraser className="w-4 h-4" />, editorOnly: true },
+  { id: 'laser', label: 'Laser Pointer', shortcut: 'K', icon: <Wand2 className="w-4 h-4" /> },
   { id: 'screenshot', label: 'Capture Area', shortcut: 'X', icon: <Camera className="w-4 h-4" /> },
 ];
 

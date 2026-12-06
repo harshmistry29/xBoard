@@ -35,7 +35,15 @@ interface UseCollaborationOptions {
   onRemoteCommentsUpdate: (comments: CommentThread[]) => void;
   onRemoteVersionsUpdate: (versions: BoardVersion[]) => void;
   onRemoteViewportSync: (socketId: string, viewport: Viewport) => void;
+  onRemoteLaserPoint?: (socketId: string, x: number, y: number, color: string) => void;
 }
+
+const generateClientRoomKey = (): string => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const part = (len: number) =>
+    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `XB-${part(4)}-${part(2)}`;
+};
 
 export type ServerStatus = 'checking' | 'online' | 'offline';
 
@@ -49,6 +57,7 @@ export const useCollaboration = ({
   onRemoteCommentsUpdate,
   onRemoteVersionsUpdate,
   onRemoteViewportSync,
+  onRemoteLaserPoint,
 }: UseCollaborationOptions) => {
   const [roomKey, setRoomKey] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -89,6 +98,7 @@ export const useCollaboration = ({
     onRemoteCommentsUpdate,
     onRemoteVersionsUpdate,
     onRemoteViewportSync,
+    onRemoteLaserPoint,
   });
   callbacksRef.current = {
     onRemoteRoomState,
@@ -100,6 +110,7 @@ export const useCollaboration = ({
     onRemoteCommentsUpdate,
     onRemoteVersionsUpdate,
     onRemoteViewportSync,
+    onRemoteLaserPoint,
   };
 
   const checkServerStatus = useCallback(async (): Promise<ServerStatus> => {
@@ -510,6 +521,20 @@ export const useCollaboration = ({
           }
         });
 
+        socket.on(
+          'laser-point',
+          (payload: { socketId: string; x: number; y: number; color?: string }) => {
+            if (payload?.socketId) {
+              callbacksRef.current.onRemoteLaserPoint?.(
+                payload.socketId,
+                payload.x,
+                payload.y,
+                payload.color || '#ef4444'
+              );
+            }
+          }
+        );
+
         socket.on('chat-message', (msg: ChatMessage) => {
           if (msg?.id) setMessages((prev) => [...prev.slice(-79), msg]);
         });
@@ -602,39 +627,28 @@ export const useCollaboration = ({
       userName: string,
       userColor: string,
       initialElements: BoardElement[],
-      boardName: string,
-      authToken?: string | null,
-      userId?: string
+      boardName: string
     ): Promise<string | null> => {
-      setConnecting(true);
-      setErrorMessage(null);
-      try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        const res = await fetch(`${SERVER_URL}/api/boards`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ elements: initialElements, name: boardName }),
-        });
-        if (!res.ok) throw new Error('Server error');
-        const data = await res.json();
-        const ok = await joinRoom(data.roomKey, userName, userColor, {
-          userId,
-          initialElements,
-          boardName,
-        });
-        return ok ? (data.roomKey as string) : null;
-      } catch {
-        setConnecting(false);
-        setServerStatus('offline');
-        setErrorMessage(
-          'Live server unreachable. Start xBoard server ("npm run dev" inside xBoard/) to go live.'
-        );
-        return null;
-      }
+      const roomCode = generateClientRoomKey();
+      const ok = await joinRoom(roomCode, userName, userColor, {
+        initialElements,
+        boardName,
+      });
+      return ok ? roomCode : null;
     },
     [joinRoom]
   );
+
+  const emitLaserPoint = useCallback((x: number, y: number, color = '#ef4444') => {
+    if (socketRef.current?.connected && activeRoomRef.current) {
+      socketRef.current.emit('laser-point', {
+        roomKey: activeRoomRef.current,
+        x,
+        y,
+        color,
+      });
+    }
+  }, []);
 
   const emitElementUpdate = useCallback((element: BoardElement, immediate = false) => {
     if (!socketRef.current?.connected || !activeRoomRef.current) return;
@@ -881,6 +895,7 @@ export const useCollaboration = ({
     sendChatMessage,
     emitCursorMove,
     emitViewportSync,
+    emitLaserPoint,
     joinCall,
     leaveCall,
     toggleMute,
