@@ -70,9 +70,11 @@ import { WorkspaceDashboard } from './components/WorkspaceDashboard';
 import { RoomBar } from './components/RoomBar';
 import { RoomPanel } from './components/RoomPanel';
 import { LiveRoomModal } from './components/LiveRoomModal';
+import { AddGifModal } from './components/AddGifModal';
 import { ZoomControls } from './components/ZoomControls';
 import { ActiveTextDraft, UnifiedTextBoxEditor } from './components/UnifiedTextBoxEditor';
 import { ScreenshotOverlay, ScreenshotRegion } from './components/ScreenshotOverlay';
+import { isGifSource } from './utils/gifPlayer';
 import {
   buildLocalCanvasRecord,
   getStoredActiveCanvasId,
@@ -245,6 +247,7 @@ export function App() {
   const [userColor, setUserColor] = useState('#6366f1');
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [screenshotRegion, setScreenshotRegion] = useState<ScreenshotRegion | null>(null);
+  const [gifModalOpen, setGifModalOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const laserCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -800,53 +803,69 @@ export function App() {
     [collab, commitHistory, isViewer, selectedIds, textDraft]
   );
 
+  const insertImageSource = useCallback(
+    (sourceUrl: string, label: string, dropWorldPos?: Point) => {
+      if (isViewer || !sourceUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 420;
+        const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(40, Math.round((img.width || 240) * ratio));
+        const h = Math.max(40, Math.round((img.height || 240) * ratio));
+        const center =
+          dropWorldPos ||
+          screenToWorld(window.innerWidth / 2, window.innerHeight / 2, viewport);
+
+        const imgEl: BoardElement = {
+          id: nanoid(),
+          type: 'image',
+          name: label.slice(0, 28) || 'Image',
+          x: center.x - w / 2,
+          y: center.y - h / 2,
+          width: w,
+          height: h,
+          strokeColor: '#1e1e1e',
+          backgroundColor: 'transparent',
+          fillStyle: 'solid',
+          strokeWidth: 1,
+          strokeStyle: 'solid',
+          roughness: 0,
+          opacity: 100,
+          seed: Math.floor(Math.random() * 2_000_000_000),
+          imageData: sourceUrl,
+          updatedAt: Date.now(),
+        };
+        const next = [...elementsRef.current, imgEl];
+        setElements(next);
+        commitHistory(next);
+        setSelectedIds(new Set([imgEl.id]));
+        setActiveTool('selection');
+        collab.emitElementUpdate(imgEl, true);
+      };
+      img.onerror = () => {
+        showToast('Could not load image or GIF');
+      };
+      img.src = sourceUrl;
+    },
+    [collab, commitHistory, isViewer, showToast, viewport]
+  );
+
   const insertImageFile = useCallback(
     (file: File, dropWorldPos?: Point) => {
       if (isViewer || !file.type.startsWith('image/')) return;
+      if (file.size > 10 * 1024 * 1024) {
+        showToast('File too large (max 10 MB)');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = String(reader.result || '');
-        const img = new Image();
-        img.onload = () => {
-          const maxDim = 420;
-          const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const w = Math.max(40, Math.round(img.width * ratio));
-          const h = Math.max(40, Math.round(img.height * ratio));
-          const center =
-            dropWorldPos ||
-            screenToWorld(window.innerWidth / 2, window.innerHeight / 2, viewport);
-
-          const imgEl: BoardElement = {
-            id: nanoid(),
-            type: 'image',
-            name: file.name.replace(/\.[^/.]+$/, '').slice(0, 28) || 'Image',
-            x: center.x - w / 2,
-            y: center.y - h / 2,
-            width: w,
-            height: h,
-            strokeColor: '#1e1e1e',
-            backgroundColor: 'transparent',
-            fillStyle: 'solid',
-            strokeWidth: 1,
-            strokeStyle: 'solid',
-            roughness: 0,
-            opacity: 100,
-            seed: Math.floor(Math.random() * 2_000_000_000),
-            imageData: dataUrl,
-            updatedAt: Date.now(),
-          };
-          const next = [...elementsRef.current, imgEl];
-          setElements(next);
-          commitHistory(next);
-          setSelectedIds(new Set([imgEl.id]));
-          setActiveTool('selection');
-          collab.emitElementUpdate(imgEl, true);
-        };
-        img.src = dataUrl;
+        const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'Image';
+        insertImageSource(dataUrl, cleanName, dropWorldPos);
       };
       reader.readAsDataURL(file);
     },
-    [collab, commitHistory, isViewer, viewport]
+    [insertImageSource, isViewer, showToast]
   );
 
   const commitTextDraft = useCallback(() => {
@@ -1137,8 +1156,10 @@ export function App() {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-        e.preventDefault();
-        handlePaste();
+        if (clipboardRef.current.length > 0) {
+          e.preventDefault();
+          handlePaste();
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
@@ -1248,11 +1269,37 @@ export function App() {
       }
     };
 
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (isViewer) return;
+
+      const items = Array.from(e.clipboardData?.items || []);
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            insertImageFile(file);
+            return;
+          }
+        }
+      }
+
+      const text = e.clipboardData?.getData('text')?.trim() || '';
+      if (/^https?:\/\/.+\.(gif|png|jpg|jpeg|webp)(\?.*)?$/i.test(text)) {
+        e.preventDefault();
+        insertImageSource(text, 'GIF');
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('paste', onPaste);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('paste', onPaste);
     };
   }, [
     collab,
@@ -1268,6 +1315,8 @@ export function App() {
     handleToggleLockElements,
     handleUndo,
     handleUngroup,
+    insertImageFile,
+    insertImageSource,
     isViewer,
     screenshotRegion,
     selectedIds,
@@ -1425,6 +1474,26 @@ export function App() {
     const raf = requestAnimationFrame(drawFrame);
     return () => cancelAnimationFrame(raf);
   }, [drawFrame]);
+
+  const hasAnimatedGif = useMemo(
+    () => elements.some((el) => !el.hidden && el.type === 'image' && isGifSource(el.imageData)),
+    [elements]
+  );
+
+  useEffect(() => {
+    if (!hasAnimatedGif) return;
+    let rafId = 0;
+    let lastDraw = 0;
+    const tick = (now: number) => {
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        drawFrame();
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [hasAnimatedGif, drawFrame]);
 
   const getWorldCoords = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2654,6 +2723,7 @@ export function App() {
               if (elements.length > 0) setClearConfirmOpen(true);
             }}
             onUploadImage={(f) => insertImageFile(f)}
+            onOpenGifPicker={() => setGifModalOpen(true)}
             isViewer={isViewer}
             theme={theme}
           />
@@ -2874,6 +2944,14 @@ export function App() {
         theme={theme}
       />
 
+      <AddGifModal
+        isOpen={gifModalOpen}
+        onClose={() => setGifModalOpen(false)}
+        onInsertGifFile={(file) => insertImageFile(file)}
+        onInsertGifUrl={(url) => insertImageSource(url, 'GIF')}
+        theme={theme}
+      />
+
       <ZoomControls
         zoom={viewport.zoom}
         showGrid={showGrid}
@@ -2887,6 +2965,14 @@ export function App() {
         onFitToContent={handleFitToContent}
         onToggleGrid={() => setShowGrid((g) => !g)}
         onToggleSnap={() => setSnapToGrid((s) => !s)}
+        theme={theme}
+      />
+
+      <AddGifModal
+        isOpen={gifModalOpen}
+        onClose={() => setGifModalOpen(false)}
+        onInsertGifFile={(file) => insertImageFile(file)}
+        onInsertGifUrl={(url) => insertImageSource(url, 'GIF')}
         theme={theme}
       />
 

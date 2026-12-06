@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "gifuct-js": "^2.1.2",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.475.0",
     "nanoid": "^5.1.2",

@@ -5,6 +5,7 @@ import {
   Circle,
   Diamond,
   Eraser,
+  Film,
   Hand,
   ImagePlus,
   Lock,
@@ -36,6 +37,7 @@ interface ToolbarProps {
   onRedo: () => void;
   onClear: () => void;
   onUploadImage: (file: File) => void;
+  onOpenGifPicker: () => void;
   isViewer: boolean;
   theme: ThemeMode;
 }
@@ -75,6 +77,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onRedo,
   onClear,
   onUploadImage,
+  onOpenGifPicker,
   isViewer,
   theme,
 }) => {
@@ -136,15 +139,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <>
           <button
             onClick={() => imageInputRef.current?.click()}
-            title="Insert Image (or Drag & Drop)"
+            title="Insert Image or GIF (or Drag & Drop)"
             className={`p-2 rounded-xl cursor-pointer shrink-0 ${idleToolClass}`}
           >
             <ImagePlus className="w-4 h-4" />
           </button>
+          <button
+            onClick={onOpenGifPicker}
+            title="Add Animated GIF (Upload or URL)"
+            className={`relative p-2 rounded-xl cursor-pointer shrink-0 ${idleToolClass}`}
+          >
+            <Film className="w-4 h-4" />
+            <span className="hidden md:block absolute bottom-0.5 right-0.5 text-[7px] font-bold leading-none opacity-65">
+              GIF
+            </span>
+          </button>
           <input
             ref={imageInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,.gif"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];

@@ -28,6 +28,7 @@ import {
   isDoodleTheme,
   THEMES,
 } from './themes';
+import { getActiveGifFrame, isGifSource } from './gifPlayer';
 
 const generator = rough.generator();
 const drawableCache = new Map<string, { sig: string; drawables: Drawable[] }>();
@@ -573,12 +574,18 @@ export const drawElementOnCanvas = (
   } else if (el.type === 'sticky') {
     drawStickyNote(ctx, el, theme, isEditingText, isPressed);
   } else if (el.type === 'image' && el.imageData) {
-    let img = imageCache.get(el.imageData);
-    if (!img) {
-      img = new Image();
-      img.src = el.imageData;
-      img.onload = () => onImageLoad?.();
-      imageCache.set(el.imageData, img);
+    const gifFrame = isGifSource(el.imageData)
+      ? getActiveGifFrame(el.imageData, () => onImageLoad?.())
+      : null;
+    let img: HTMLImageElement | undefined;
+    if (!gifFrame) {
+      img = imageCache.get(el.imageData);
+      if (!img) {
+        img = new Image();
+        img.src = el.imageData;
+        img.onload = () => onImageLoad?.();
+        imageCache.set(el.imageData, img);
+      }
     }
     ctx.save();
     if (isDoodleTheme(theme)) {
@@ -588,7 +595,9 @@ export const drawElementOnCanvas = (
       ctx.shadowOffsetX = off;
       ctx.shadowOffsetY = off;
     }
-    if (img.complete && img.naturalWidth > 0) {
+    if (gifFrame) {
+      ctx.drawImage(gifFrame, b.minX, b.minY, Math.max(2, b.width), Math.max(2, b.height));
+    } else if (img && img.complete && img.naturalWidth > 0) {
       ctx.drawImage(img, b.minX, b.minY, Math.max(2, b.width), Math.max(2, b.height));
     } else {
       ctx.strokeStyle = strokeColor;
