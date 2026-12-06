@@ -102,7 +102,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       {!mobileOpen && (
         <button
           onClick={() => setMobileOpen(true)}
-          className={`md:hidden fixed bottom-[70px] left-3 z-20 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${surface}`}
+          className={`md:hidden fixed bottom-14 left-3 z-20 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${surface}`}
           title="Open Shape & Text Styling"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -124,7 +124,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           if ((e.target as HTMLElement).tagName !== 'INPUT') e.preventDefault();
         }}
         className={`${
-          mobileOpen ? 'fixed inset-x-3 bottom-[70px] max-h-[48vh]' : 'hidden md:block'
+          mobileOpen ? 'fixed inset-x-3 bottom-14 max-h-[46vh]' : 'hidden md:block'
         } md:fixed md:inset-x-auto md:bottom-auto md:left-3 md:top-[74px] z-20 md:w-58 md:max-h-[calc(100vh-134px)] overflow-y-auto rounded-2xl p-3.5 space-y-3 ${surface}`}
       >
         <div className="md:hidden flex items-center justify-between pb-1.5 border-b border-slate-500/15">

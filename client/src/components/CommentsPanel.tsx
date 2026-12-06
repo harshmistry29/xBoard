@@ -40,7 +40,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
 
   return (
     <div
-      className={`fixed inset-x-3 bottom-[74px] md:inset-x-auto md:bottom-16 md:right-3 z-40 md:w-80 rounded-2xl p-3.5 ${surface}`}
+      className={`fixed inset-x-3 bottom-14 md:inset-x-auto md:bottom-16 md:right-3 z-40 md:w-80 rounded-2xl p-3.5 ${surface}`}
     >
       {pendingPin ? (
         <form

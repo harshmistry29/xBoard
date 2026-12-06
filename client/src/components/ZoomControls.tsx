@@ -32,7 +32,7 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
   const surface = getThemeSurfaceClass(theme);
 
   return (
-    <div className="fixed bottom-[70px] right-3 lg:bottom-3 lg:right-auto lg:left-3 z-20 flex items-center gap-1.5 sm:gap-2">
+    <div className="fixed bottom-3 left-3 z-20 flex items-center gap-1.5 sm:gap-2">
       <div className={`flex items-center gap-1 px-1.5 py-1 rounded-xl ${surface}`}>
         <button
           onClick={onZoomOut}

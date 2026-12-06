@@ -88,7 +88,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
 
   return (
     <div
-      className={`fixed inset-x-3 top-16 bottom-[74px] md:inset-x-auto md:right-3 md:top-[74px] md:bottom-14 z-30 md:w-84 rounded-2xl flex flex-col overflow-hidden ${surface}`}
+      className={`fixed inset-x-3 top-[122px] bottom-14 lg:top-[74px] md:inset-x-auto md:right-3 md:w-84 z-30 rounded-2xl flex flex-col overflow-hidden ${surface}`}
     >
       {/* Header */}
       <div

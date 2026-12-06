@@ -2509,7 +2509,7 @@ export function App() {
       {isContentOffscreen && (
         <button
           onClick={handleFitToContent}
-          className="fixed bottom-[122px] lg:bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xl cursor-pointer transition-all"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xl cursor-pointer transition-all"
         >
           <Compass className="w-3.5 h-3.5" />
           Back to Content
